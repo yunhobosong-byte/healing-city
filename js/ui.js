@@ -113,18 +113,118 @@
 
     // ---------------- 타이틀 ----------------
     showTitle() {
-      const t = $('title');
+      const t = $('title'), ST = HC.store;
       t.classList.remove('hidden');
-      const save = HC.Life.readSave();
-      const cont = $('btn-continue');
-      if (save) { cont.classList.remove('hidden'); cont.innerHTML = `이어하기 <small>${save.name} · ${HC.wonShort(save.money)} · ${save.dateStr || ''}</small>`; }
+      ST.onSync = () => this._titleAccount();
+      this._titleAccount();
+      const last = ST.latest();
+      const cont = $('btn-continue'), load = $('btn-load');
+      if (last) { cont.classList.remove('hidden'); cont.innerHTML = `이어하기 <small>${last.slot}번 · ${last.meta.name} · ${HC.wonShort(last.meta.money)} · ${last.meta.dateStr || ''}</small>`; }
       else cont.classList.add('hidden');
-      cont.onclick = () => { t.classList.add('hidden'); this.g.continueGame(save); };
+      load.classList.toggle('hidden', !ST.list().some((x) => x.meta));
+      cont.onclick = () => { const L2 = ST.latest(); if (L2) this._play(L2.slot); };
+      load.onclick = () => this.openSlots('load');
       if ($('btn-settings')) $('btn-settings').onclick = () => { if (HC.settings) HC.settings.open(this.g); };
       $('btn-new').onclick = () => {
-        if (save) this.confirm('새로 시작', '저장된 게임이 있어요. 새로 시작하면 덮어쓰게 됩니다. 계속할까요?', () => this._creator(), null, ['새로 시작', '취소']);
-        else this._creator();
+        const e = ST.firstEmpty();
+        if (e) { ST.slot = e; this._creator(); } else this.openSlots('new');
       };
+    }
+    _play(slot) {
+      const save = HC.store.read(slot);
+      if (!save) { this.toast('빈 슬롯이에요'); return; }
+      HC.store.slot = slot;
+      this.closeAll();
+      $('title').classList.add('hidden');
+      this.g.continueGame(save);
+    }
+    _titleAccount() {
+      const box = $('t-account'); if (!box) return;
+      const ST = HC.store;
+      const sync = !ST.cloud ? '' : ST.syncState === 'sync' ? ' · ☁️ 동기화 중…' : ST.syncState === 'err' ? ' · ⚠️ 클라우드 연결 실패' : ' · ☁️ 클라우드 저장';
+      box.innerHTML = ST.user
+        ? `👤 <b>${ST.user}</b>${ST.cloud ? sync : ' · 이 기기에 저장'} <button class="btn small" id="t-logout">로그아웃</button>`
+        : `👤 게스트 (이 기기에만 저장) <button class="btn small primary" id="t-login">로그인 / 회원가입</button>`;
+      const lo = $('t-logout'), li = $('t-login');
+      if (lo) lo.onclick = () => this.confirm('로그아웃', `${ST.user} 계정에서 로그아웃할까요? 저장은 계정에 그대로 남아 있어요.`, () => { ST.logout(); this.showTitle(); }, null, ['로그아웃', '취소']);
+      if (li) li.onclick = () => this.openLogin();
+    }
+    openLogin() {
+      const ST = HC.store;
+      let mode = 'login', busy = false, msg = '';
+      const p = this.open({
+        id: 'login', title: '👤 로그인', pause: false,
+        sub: ST.cloudOn() ? '☁️ 어느 기기에서든 같은 아이디로 로그인하면 내 저장을 이어서 할 수 있어요' : '지금은 클라우드 서버가 연결되지 않아 계정이 이 브라우저에만 만들어져요. 다른 기기로 옮길 땐 저장 슬롯의 "파일로 내보내기"를 쓰세요.',
+        render: (b) => {
+          b.innerHTML = `<div class="login-tabs"><button class="tab ${mode === 'login' ? 'on' : ''}" data-m="login">로그인</button><button class="tab ${mode === 'reg' ? 'on' : ''}" data-m="reg">회원가입</button></div>
+<label class="lg-row">아이디 <input id="lg-id" maxlength="16" autocomplete="username" placeholder="2~16자 (한글·영문·숫자)"></label>
+<label class="lg-row">비밀번호 <input id="lg-pw" type="password" maxlength="64" autocomplete="${mode === 'reg' ? 'new-password' : 'current-password'}" placeholder="6자 이상"></label>
+${mode === 'reg' ? '<label class="lg-row">비밀번호 확인 <input id="lg-pw2" type="password" maxlength="64" autocomplete="new-password"></label>' : ''}
+<div class="lg-msg">${msg}</div>`;
+          b.querySelectorAll('.login-tabs .tab').forEach((x) => { x.onclick = () => { mode = x.dataset.m; msg = ''; p.refresh(); }; });
+          const go = el('button', 'btn big primary', busy ? '잠시만요…' : mode === 'reg' ? '회원가입하고 시작' : '로그인');
+          b.appendChild(go);
+          if (mode === 'reg') b.insertAdjacentHTML('beforeend', '<p class="hint">게스트로 저장해 둔 게임은 새 계정으로 옮겨져요.</p>');
+          const id = b.querySelector('#lg-id'), pw = b.querySelector('#lg-pw'), pw2 = b.querySelector('#lg-pw2');
+          setTimeout(() => id.focus(), 30);
+          const submit = async () => {
+            if (busy) return;
+            if (mode === 'reg' && pw.value !== pw2.value) { msg = '비밀번호 확인이 달라요'; p.refresh(); return; }
+            busy = true; go.textContent = '잠시만요…';
+            const err = mode === 'reg' ? await ST.register(id.value, pw.value) : await ST.login(id.value, pw.value);
+            busy = false;
+            if (err) { msg = err; const v = id.value; p.refresh(); p.body.querySelector('#lg-id').value = v; return; }
+            this.close(p);
+            this.toast(mode === 'reg' ? `환영해요, ${ST.user}님! 계정을 만들었어요 🎉` : `${ST.user}님, 로그인했어요`);
+            this.showTitle();
+          };
+          go.onclick = submit;
+          [id, pw, pw2].forEach((x) => x && (x.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') submit(); }));
+        }
+      });
+    }
+    // 저장 슬롯 창. mode: 'load'(불러오기·관리) | 'new'(새 게임 칸 고르기) | 'save'(게임 중 다른 칸에 저장)
+    openSlots(mode) {
+      const ST = HC.store, g = this.g;
+      const title = mode === 'new' ? '🆕 새 게임을 저장할 칸' : mode === 'save' ? '💾 다른 칸에 저장' : '📂 저장 슬롯';
+      const p = this.open({
+        id: 'slots', title, wide: true, pause: mode === 'save',
+        sub: `${ST.who()}${ST.cloud ? ' · ☁️ 클라우드' : ' · 이 기기'} · 최대 ${ST.MAX}칸`,
+        render: (b) => {
+          const grid = el('div', 'slot-grid');
+          for (const { slot, meta } of ST.list()) {
+            const card = el('div', 'slot-card' + (meta ? '' : ' empty') + (ST.slot === slot && g.state === 'play' ? ' cur' : ''));
+            card.innerHTML = meta
+              ? `<div class="sl-n">${slot}번${ST.slot === slot && g.state === 'play' ? ' · 지금 플레이 중' : ''}</div><div class="sl-name">${meta.name}</div><div class="sl-info">${HC.wonShort(meta.money)} · ${meta.dateStr || ''}${meta.world !== 'korea' ? ' · ✈️ 해외' : ''}</div><div class="sl-t">${meta.t ? new Date(meta.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 저장' : ''}</div>`
+              : `<div class="sl-n">${slot}번</div><div class="sl-name dim">빈 칸</div>`;
+            const row = el('div', 'sl-btns');
+            const btn = (label, cls, fn) => { const x = el('button', 'btn small ' + (cls || ''), label); x.onclick = fn; row.appendChild(x); };
+            if (mode === 'load') {
+              if (meta) {
+                btn('▶ 불러오기', 'primary', () => this._play(slot));
+                btn('📤 파일로 내보내기', '', () => ST.exportSlot(slot));
+                btn('🗑 삭제', 'danger', () => this.confirm('저장 삭제', `${slot}번 "${meta.name}" 저장을 지울까요? 되돌릴 수 없어요.`, () => { ST.remove(slot); p.refresh(); this.showTitle(); }, null, ['삭제', '취소']));
+              } else btn('📥 파일 가져오기', '', () => ST.importFile(slot, (err) => { this.toast(err || '저장 파일을 가져왔어요'); p.refresh(); this.showTitle(); }));
+            } else if (mode === 'new') {
+              btn(meta ? '덮어쓰고 새로 시작' : '여기서 새로 시작', meta ? 'danger' : 'primary', () => {
+                const go = () => { ST.slot = slot; this.closeAll(); this._creator(); };
+                if (meta) this.confirm('덮어쓰기', `${slot}번 "${meta.name}" 저장이 지워지고 새 게임이 시작돼요. 계속할까요?`, go, null, ['새로 시작', '취소']); else go();
+              });
+            } else if (mode === 'save') {
+              if (ST.slot !== slot) btn(meta ? '여기에 덮어쓰기' : '여기에 저장', meta ? 'danger' : 'primary', () => {
+                const go = () => { const prev = ST.slot; ST.slot = slot; if (g.life.save()) { this.toast(`${slot}번 칸에 저장했어요 💾 (이제 이 칸으로 이어서 저장돼요)`); p.refresh(); } else ST.slot = prev; };
+                if (meta) this.confirm('덮어쓰기', `${slot}번 "${meta.name}" 저장 위에 덮어쓸까요?`, go, null, ['덮어쓰기', '취소']); else go();
+              });
+            }
+            card.appendChild(row);
+            grid.appendChild(card);
+          }
+          b.appendChild(grid);
+          if (mode === 'new') b.insertAdjacentHTML('beforeend', '<p class="hint">빈 칸이 없어요. 덮어쓸 칸을 고르거나, 저장 슬롯에서 안 쓰는 저장을 지우세요.</p>');
+          if (mode === 'load' && !ST.cloud) b.insertAdjacentHTML('beforeend', '<p class="hint">다른 기기로 옮기려면 "파일로 내보내기" → 그 기기의 빈 칸에서 "파일 가져오기".</p>');
+        }
+      });
+      return p;
     }
     _creator() {
       $('title').classList.add('hidden');
@@ -194,12 +294,13 @@
         render: (b) => {
           const mk = (label, cls, fn) => { const x = el('button', 'btn big ' + (cls || ''), label); x.onclick = fn; b.appendChild(x); };
           mk('▶ 계속하기', 'primary', () => this.close(p));
-          mk('💾 저장하기', '', () => { L.save(); this.toast('저장했어요 💾'); p.setSub(`마지막 저장: ${g.clock.dateStr()} ${g.clock.timeStr()}`); });
-          mk('🚪 저장하고 나가기', '', () => { L.save(); this.closeAll(); g.input.unlock(); location.reload(); });
+          mk(`💾 저장하기 (${HC.store.slot || 1}번 칸)`, '', () => { if (L.save()) { this.toast(`${HC.store.slot}번 칸에 저장했어요 💾`); p.setSub(`마지막 저장: ${g.clock.dateStr()} ${g.clock.timeStr()}`); } });
+          mk('📂 다른 칸에 저장', '', () => this.openSlots('save'));
+          mk('🚪 저장하고 나가기', '', () => { if (!L.save()) return; this.closeAll(); g.input.unlock(); const q = HC.store.cloud ? HC.store._pushQ : Promise.resolve(); this.toast('저장 중…'); Promise.race([q, new Promise((r) => setTimeout(r, 6000))]).then(() => location.reload()); });
           mk('❓ 조작법', '', () => this.showHelpPanel());
           mk('⚙️ 설정 (화질 · 소리 · 마우스)', '', () => { if (HC.settings) HC.settings.open(g); });
           mk('🔊 소리 ' + (HC.sound && HC.sound.muted ? '켜기' : '끄기'), '', () => { if (HC.sound) HC.sound.toggle(); p.refresh(); });
-          b.insertAdjacentHTML('beforeend', `<p class="hint">자동 저장은 매일 아침 6시에 됩니다.</p>`);
+          b.insertAdjacentHTML('beforeend', `<p class="hint">자동 저장은 매일 아침 6시에 됩니다. · ${HC.store.user ? '👤 ' + HC.store.user + (HC.store.cloud ? ' (☁️ 클라우드)' : ' (이 기기)') : '👤 게스트 (이 기기)'}</p>`);
         }
       });
     }
@@ -215,6 +316,7 @@
 <tr><td>P</td><td>휴대폰 (주식 · 은행 · 지도 · 배달 · 메시지)</td></tr>
 <tr><td>M</td><td>지도 · 버스/지하철 노선</td></tr>
 <tr><td>L</td><td>반려동물 목줄 (산책 데려가기/집에 두기)</td></tr>
+<tr><td>1</td><td>소총 꺼내기/넣기 · 좌클릭 사격 · 우클릭 조준 · R 재장전</td></tr>
 <tr><td>Esc</td><td>메뉴 · 저장하기 · 저장하고 나가기</td></tr>
 <tr><td>H</td><td>도움말 켜기/끄기</td></tr></table>`;
         }
@@ -288,7 +390,7 @@
         const vh = $('h-vehicle');
         if (g.vehicle) {
           vh.classList.remove('hidden');
-          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'}` : '');
+          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'} · 🔧 차 HP <b style="color:${(car.damage || 0) > 70 ? '#ef4444' : 'inherit'}">${Math.max(0, Math.round(100 - (car.damage || 0)))}%</b>` : '');
         } else vh.classList.add('hidden');
       }
       // 상호작용 안내

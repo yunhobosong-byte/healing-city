@@ -18,24 +18,29 @@
   </div>
   <div id="h-money">0원</div>
   <div id="h-needs">
+    <div class="need" data-k="hp"><span>❤️</span><div class="bar hp"><i id="h-hp"></i></div></div>
     <div class="need" data-k="hunger"><span>🍚</span><div class="bar"><i id="h-hunger"></i></div></div>
     <div class="need" data-k="thirst"><span>💧</span><div class="bar"><i id="h-thirst"></i></div></div>
     <div class="need" data-k="energy"><span>⚡</span><div class="bar"><i id="h-energy"></i></div></div>
     <div class="need" data-k="mood"><span>😊</span><div class="bar"><i id="h-mood"></i></div></div>
   </div>
   <div id="h-job"></div>
+  <div id="h-injury" class="hidden"></div>
+  <div id="h-wanted" class="hidden"></div>
   <div id="h-vehicle" class="hidden"></div>
   <div id="h-way" class="hidden"></div>
   <div id="h-mini"><canvas id="minimap" width="200" height="200"></canvas><span class="mm-n">N</span></div>
-  <div id="h-keys">E 사용 · Tab 가방 · P 휴대폰 · M 지도 · F 차 · G 경적 · L 산책 · Esc 메뉴 · H 도움말</div>
+  <div id="h-keys">E 사용 · Tab 가방 · P 휴대폰 · M 지도 · F 차 · G 경적 · L 산책 · 1 소총 · Esc 메뉴 · H 도움말</div>
   <div id="crosshair"></div>
 </div>
 <div id="prompt" class="hidden"></div>
+<div id="hurt-flash"></div>
 <div id="fps-meter" class="hidden"></div>
 <div id="activity" class="hidden"></div>
 <div id="help" class="hidden">
   <b>도움말</b><br>
   WASD 걷기 · Shift 달리기 · Space 점프 · 마우스 둘러보기 · 휠/V 시점<br>
+  1 소총 꺼내기/넣기 · 좌클릭 사격 · 우클릭 조준 · R 재장전<br>
   E: 문·가게·가구·놀이기구·버스 · F: 내 차/배 · L: 반려동물 산책<br>
   Tab: 가방 · P: 휴대폰(주식·은행·배달·택시) · M: 지도<br>
   집: 침대(잠) · 냉장고 · 요리 · 옷장 · TV · 컴퓨터 · 달력<br>
@@ -50,7 +55,9 @@
   <div class="t-box">
     <div class="t-logo">하루 시티</div>
     <div class="t-sub">HARU CITY · 일하고, 쉬고, 살아가는 힐링 라이프</div>
+    <div id="t-account" class="t-account"></div>
     <button id="btn-continue" class="btn big primary hidden">이어하기</button>
+    <button id="btn-load" class="btn big hidden">📂 저장 슬롯 (불러오기 · 관리)</button>
     <button id="btn-new" class="btn big">새로 시작</button>
     <button id="btn-settings" class="btn">⚙️ 설정</button>
     <div class="t-foot">원룸에서 5,000만 원으로 시작해요 · 하루 = 24분 · Esc 로 언제든 저장</div>
@@ -74,6 +81,8 @@
 
 <script src="js/lib/three.min.js"></script>
 <script src="js/core.js"></script>
+<script src="js/cloud-config.js"></script>
+<script src="js/account.js"></script>
 <script src="js/data.js"></script>
 <script src="js/sky.js"></script>
 <script src="js/actors.js"></script>
@@ -88,6 +97,9 @@
 <script src="js/sound.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/gunsamples.js"></script>
+<script src="js/gun.js"></script>
 <script src="js/main.js"></script>
+<script src="js/danger.js"></script>
 </body>
 </html>

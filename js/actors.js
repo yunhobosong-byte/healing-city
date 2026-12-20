@@ -334,133 +334,281 @@
   };
 
   // ---------------- 도로 차량 AI ----------------
+  // =====================================================================
+  //  도로 위 차들
+  //  · 처음에 도시 전체 도로(차선)에 한 번 배치 → 그 뒤로는 순간이동/스폰 없이 계속 도로를 따라 달림
+  //  · 우측 통행 차선, 교차로에서는 곡선(베지어)으로 부드럽게 회전, 막다른 길은 유턴
+  //  · 앞차와 간격 유지(겹치지 않음), 신호 준수, 사람·플레이어 앞에서 멈춤
+  //  · 길가 주차 차는 고정된 자리에 있고, 멀리 있으면 안 그릴 뿐
+  // =====================================================================
   HC.Traffic = class {
     constructor(world, scene, count) {
-      this.world = world; this.cars = []; this.group = new THREE.Group(); scene.add(this.group);
-      const roads = (world.roads || []).filter((r) => Math.hypot(r.x1 - r.x0, r.z1 - r.z0) > 20);
+      this.world = world; this.cars = []; this.parked = []; this.group = new THREE.Group(); scene.add(this.group);
+      const roads = (world.roads || []).filter((r) => Math.hypot(r.x1 - r.x0, r.z1 - r.z0) > 2);
       this.roads = roads;
       if (!roads.length) return;
-      // 끝점 연결표
       const key = (x, z) => Math.round(x / 3) + ',' + Math.round(z / 3);
-      this.nodes = new Map();
-      roads.forEach((r, i) => { for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z1]]) { const k = key(x, z); if (!this.nodes.has(k)) this.nodes.set(k, []); this.nodes.get(k).push(i); } });
       this.key = key;
+      this.nodes = new Map();
+      roads.forEach((R, i) => {
+        R.L = Math.hypot(R.x1 - R.x0, R.z1 - R.z0); R.ux = (R.x1 - R.x0) / R.L; R.uz = (R.z1 - R.z0) / R.L;
+        R.off = Math.min((R.w || 8) / 4, 2.4) + ((R.w || 8) > 14 ? 1.6 : 0); // 중앙선에서 차선 중심까지
+        for (const [x, z] of [[R.x0, R.z0], [R.x1, R.z1]]) { const k = key(x, z); if (!this.nodes.has(k)) this.nodes.set(k, []); this.nodes.get(k).push(i); }
+      });
+      // 각 도로 끝에서 교차로가 차지하는 길이 (여기서부터 회전 곡선 시작)
+      const ext = (ri, atEnd) => {
+        const R = roads[ri], x = atEnd ? R.x1 : R.x0, z = atEnd ? R.z1 : R.z0;
+        const list = this.nodes.get(key(x, z)) || [];
+        let k = 0;
+        for (const j of list) {
+          if (j === ri) continue; const Q = roads[j], dd = Math.abs(Q.ux * R.ux + Q.uz * R.uz);
+          if (dd < 0.6) k = Math.max(k, (Q.w || 8) / 2 + 1); else if (dd < 0.985) k = Math.max(k, 5); // 비스듬히 꺾이는 길도 돌 자리
+        }
+        if (list.length === 1) k = 4; // 막다른 길: 유턴 자리
+        return Math.min(k, R.L / 2 - 1);
+      };
+      roads.forEach((R, i) => { R.k0 = Math.max(0, ext(i, false)); R.k1 = Math.max(0, ext(i, true)); });
       const r = HC.rng(77);
       const shapes = ['sedan', 'sedan', 'small', 'suv', 'ev', 'taxi', 'van', 'suv', 'sedan', 'truck', 'bus'];
       const cols = [0xf1f5f9, 0x111827, 0x9ca3af, 0x1e3a8a, 0x7f1d1d, 0xe5e7eb, 0x374151, 0x065f46, 0xb45309];
-      for (let i = 0; i < count; i++) {
+      // 차선 길이에 비례해 배치 (차선 80m 당 1대 정도, 최대 count)
+      let total = 0; for (const R of roads) total += Math.max(0, R.L - R.k0 - R.k1) * 2;
+      const n = Math.min(count, Math.max(8, Math.round(total / 80)));
+      for (let i = 0, tries = 0; i < n && tries < n * 30; tries++) {
+        // 길이 가중 랜덤 도로
+        let pickL = r() * total, ri = 0;
+        for (; ri < roads.length; ri++) { pickL -= Math.max(0, roads[ri].L - roads[ri].k0 - roads[ri].k1) * 2; if (pickL <= 0) break; }
+        ri = Math.min(ri, roads.length - 1);
+        const R = roads[ri], dir = r() < 0.5 ? 1 : -1;
+        const kS = dir > 0 ? R.k0 : R.k1, kE = dir > 0 ? R.k1 : R.k0;
+        if (R.L - kS - kE < 14) continue;
+        const s = kS + 5 + r() * (R.L - kS - kE - 10);
+        const p = this._lane(ri, dir, s, {});
+        if (this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 14)) continue;
         const shape = HC.pick(r, shapes);
         const col = shape === 'taxi' ? 0xf59e0b : shape === 'bus' ? 0x16a34a : HC.pick(r, cols);
         const mesh = HC.makeCar(shape, col);
-        this.group.add(mesh);
-        const ri = Math.floor(r() * roads.length);
-        this.cars.push({ mesh, road: ri, dir: r() < 0.5 ? 1 : -1, t: r(), v: 0, vmax: shape === 'bus' || shape === 'truck' ? 9 : 11 + r() * 4, len: mesh.userData.len, shape });
+        mesh.visible = false; this.group.add(mesh);
+        const vmax = shape === 'bus' || shape === 'truck' ? 9 : 11 + r() * 4;
+        this.cars.push({ i: this.cars.length, mesh, road: ri, dir, s, v: vmax * 0.6, vmax, len: mesh.userData.len || 4.4, shape, turn: null, x: p.x, z: p.z, rot: p.rot, blk: null, wait: 0, sigGo: -1 });
+        i++;
       }
-      // 길가에 세워 둔 차 (플레이어 주변으로 계속 옮겨 다님)
-      this.parked = [];
-      const pk = Math.round(count * 0.6);
-      for (let i = 0; i < pk; i++) {
-        const shape = HC.pick(r, ['sedan', 'small', 'suv', 'ev', 'sedan', 'van', 'small']);
-        const mesh = HC.makeCar(shape, HC.pick(r, cols)); mesh.visible = false; this.group.add(mesh);
-        this.parked.push({ mesh, placed: false });
+      // 길가 주차 차: 넓은 길 양쪽에 고정 배치
+      const pk = Math.round(n * 0.8);
+      for (let t = 0; t < pk * 12 && this.parked.length < pk; t++) {
+        const R = roads[Math.floor(r() * roads.length)];
+        if ((R.w || 8) < 14 || R.L < 40) continue;
+        const u = R.k0 + 10 + r() * (R.L - R.k0 - R.k1 - 20), side = r() < 0.5 ? 1 : -1, off = (R.w / 2 - 1.3) * side;
+        const x = R.x0 + R.ux * u - R.uz * off, z = R.z0 + R.uz * u + R.ux * off;
+        if (this.parked.some((q) => Math.hypot(q.x - x, q.z - z) < 6.5)) continue;
+        if (world.colliders && world.colliders.query(x - 1.2, x + 1.2, z - 1.2, z + 1.2, []).some((c) => c.tag !== 'walk' && c.tag !== 'trigger' && c.tag !== 'ice')) continue;
+        const mesh = HC.makeCar(HC.pick(r, ['sedan', 'small', 'suv', 'ev', 'sedan', 'van', 'small']), HC.pick(r, cols));
+        mesh.position.set(x, world.groundAt ? Math.max(0, world.groundAt(x, z)) : 0, z);
+        mesh.rotation.y = Math.atan2(R.ux * side, R.uz * side);
+        mesh.visible = false; this.group.add(mesh);
+        this.parked.push({ mesh, placed: true, x, z });
       }
-      this._near = []; this._nearT = 99;
+      this._grid = new Map();
     }
-    // 플레이어 근처 도로 목록 (1초마다 갱신)
-    _refreshNear(focus) {
-      this._near = [];
-      for (let i = 0; i < this.roads.length; i++) {
-        const R = this.roads[i];
-        // 선분과 focus 거리
-        const dx = R.x1 - R.x0, dz = R.z1 - R.z0, L2 = dx * dx + dz * dz || 1;
-        const t = HC.clamp(((focus.x - R.x0) * dx + (focus.z - R.z0) * dz) / L2, 0, 1);
-        const d = Math.hypot(R.x0 + dx * t - focus.x, R.z0 + dz * t - focus.z);
-        if (d < 200) this._near.push(i);
-      }
+    // 차선 위 점: 도로 ri 를 dir 방향으로 s 만큼 간 곳 (오른쪽 차선)
+    _lane(ri, dir, s, out) {
+      const R = this.roads[ri];
+      const ux = R.ux * dir, uz = R.uz * dir;
+      const sx = dir > 0 ? R.x0 : R.x1, sz = dir > 0 ? R.z0 : R.z1;
+      out.x = sx + ux * s - uz * R.off; out.z = sz + uz * s + ux * R.off;
+      out.rot = Math.atan2(ux, uz); out.fx = ux; out.fz = uz;
+      return out;
     }
-    _respawnNear(c, focus) {
-      if (!this._near.length) return false;
-      for (let k = 0; k < 6; k++) {
-        c.road = this._near[Math.floor(Math.random() * this._near.length)];
-        c.t = Math.random(); c.dir = Math.random() < 0.5 ? 1 : -1;
-        const p = this._lanePos(c, {}), d = Math.hypot(p.x - focus.x, p.z - focus.z);
-        if (d > 70 && d < 230) { c.v = c.vmax * 0.8; return true; }
-      }
-      return false;
-    }
-    _placeParked(pc, focus) {
-      if (!this._near.length) return;
-      for (let k = 0; k < 8; k++) {
-        const R = this.roads[this._near[Math.floor(Math.random() * this._near.length)]];
-        if ((R.w || 8) < 14) continue; // 좁은 길엔 주차 X
-        const dx = R.x1 - R.x0, dz = R.z1 - R.z0, L = Math.hypot(dx, dz), t = 0.12 + Math.random() * 0.76, side = Math.random() < 0.5 ? 1 : -1;
-        const off = (R.w / 2 - 1.3) * side, ux = dx / L, uz = dz / L;
-        const x = R.x0 + dx * t - uz * off, z = R.z0 + dz * t + ux * off;
-        const d = Math.hypot(x - focus.x, z - focus.z);
-        if (d < 60 || d > 190) continue;
-        // 교차로 근처·다른 주차 차와 겹치면 X
-        if (t * L < 14 || (1 - t) * L < 14) continue;
-        if (this.parked.some((q) => q !== pc && q.placed && Math.hypot(q.mesh.position.x - x, q.mesh.position.z - z) < 6.5)) continue;
-        pc.mesh.position.set(x, this.world.groundAt ? Math.max(0, this.world.groundAt(x, z)) : 0, z);
-        pc.mesh.rotation.y = Math.atan2(ux * side, uz * side);
-        pc.mesh.visible = true; pc.placed = true; pc.x = x; pc.z = z;
-        return;
-      }
-    }
-    _lanePos(c, out) {
+    // 도로 끝 교차로에서 다음 도로 고르기 (직진 선호, 막다른 길이면 유턴)
+    _pickNext(c) {
       const R = this.roads[c.road];
-      const dx = R.x1 - R.x0, dz = R.z1 - R.z0, L = Math.hypot(dx, dz);
-      const ux = dx / L * c.dir, uz = dz / L * c.dir;
-      const t = c.dir > 0 ? c.t : 1 - c.t;
-      const off = Math.min(R.w / 4, 2.4) + (R.w > 14 ? 1.6 : 0);
-      out.x = (c.dir > 0 ? R.x0 : R.x1) + ux * t * L - uz * off;   // 오른쪽 차선 (우측 통행)
-      out.z = (c.dir > 0 ? R.z0 : R.z1) + uz * t * L + ux * off;
-      out.rot = Math.atan2(ux, uz); out.L = L;
+      const ex = c.dir > 0 ? R.x1 : R.x0, ez = c.dir > 0 ? R.z1 : R.z0;
+      const opts = (this.nodes.get(this.key(ex, ez)) || []).filter((i) => i !== c.road);
+      if (!opts.length) return { road: c.road, dir: -c.dir, sharp: true, left: true };
+      const fx = R.ux * c.dir, fz = R.uz * c.dir;
+      const cand = opts.map((ni) => {
+        const N = this.roads[ni], nd = Math.hypot(N.x0 - ex, N.z0 - ez) < Math.hypot(N.x1 - ex, N.z1 - ez) ? 1 : -1;
+        const straight = N.ux * nd * fx + N.uz * nd * fz;
+        const side = -fz * N.ux * nd + fx * N.uz * nd; // <0 이면 좌회전
+        return { road: ni, dir: nd, w: straight > 0.7 ? 3 : 1, sharp: straight <= 0.7, left: straight <= 0.7 && side < -0.3 };
+      });
+      let tw = 0; for (const o of cand) tw += o.w;
+      let x = Math.random() * tw; for (const o of cand) { x -= o.w; if (x <= 0) return o; }
+      return cand[0];
+    }
+    // 교차로 회전 곡선 만들기 (3차 베지어: 시작·끝 방향이 차선과 정확히 일치 → 뒤로 가거나 꺾이지 않음)
+    _makeTurn(c) {
+      const R = this.roads[c.road], nx = c.next || this._pickNext(c), N = this.roads[nx.road];
+      c.next = null;
+      const kE = c.dir > 0 ? R.k1 : R.k0, kS = nx.dir > 0 ? N.k0 : N.k1;
+      const a = this._lane(c.road, c.dir, R.L - kE, {}), b = this._lane(nx.road, nx.dir, kS, {});
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      if (dist < 0.8 && nx.road !== c.road) { c.road = nx.road; c.dir = nx.dir; c.s = kS; c.turn = null; c.sigGo = -1; return; } // 그냥 이어지는 길
+      const den = a.fx * b.fz - a.fz * b.fx;
+      let d1, d2;
+      if (nx.road === c.road) { d1 = d2 = 5; }                                  // 유턴
+      else if (Math.abs(den) < 0.2) { d1 = d2 = Math.max(0.5, dist / 3); }       // 직진
+      else {
+        const t = ((b.x - a.x) * b.fz - (b.z - a.z) * b.fx) / den;               // 두 차선이 만나는 점까지 거리
+        const qx = a.x + a.fx * t, qz = a.z + a.fz * t;
+        const tb = (b.x - qx) * b.fx + (b.z - qz) * b.fz;
+        if (t > 0.5 && tb > 0.5) {
+          const left = (-a.fz * b.fx + a.fx * b.fz) < 0;                          // 좌회전은 크게 돌아서 마주 오는 좌회전 차와 안 겹치게
+          const m = left ? 0.9 : 0.62;
+          d1 = t * m; d2 = tb * m;
+        } else { d1 = d2 = Math.max(1, dist / 3); }
+      }
+      const T = { node: this.key(c.dir > 0 ? R.x1 : R.x0, c.dir > 0 ? R.z1 : R.z0), fx0: a.fx, fz0: a.fz, ax: a.x, az: a.z, p1x: a.x + a.fx * d1, p1z: a.z + a.fz * d1, p2x: b.x - b.fx * d2, p2z: b.z - b.fz * d2, bx: b.x, bz: b.z, u: 0, next: nx, kS, sharp: !!nx.sharp };
+      let len = 0, lx = a.x, lz = a.z; const o = {};
+      for (let i = 1; i <= 10; i++) { T.u = i / 10; this._turnPos(T, o); len += Math.hypot(o.x - lx, o.z - lz); lx = o.x; lz = o.z; }
+      T.u = 0; T.len = Math.max(1, len);
+      c.turn = T;
+    }
+    _turnPos(T, out) {
+      const u = T.u, q = 1 - u;
+      const b0 = q * q * q, b1 = 3 * q * q * u, b2 = 3 * q * u * u, b3 = u * u * u;
+      out.x = b0 * T.ax + b1 * T.p1x + b2 * T.p2x + b3 * T.bx; out.z = b0 * T.az + b1 * T.p1z + b2 * T.p2z + b3 * T.bz;
+      const tx = 3 * q * q * (T.p1x - T.ax) + 6 * q * u * (T.p2x - T.p1x) + 3 * u * u * (T.bx - T.p2x);
+      const tz = 3 * q * q * (T.p1z - T.az) + 6 * q * u * (T.p2z - T.p1z) + 3 * u * u * (T.bz - T.p2z);
+      const tl = Math.hypot(tx, tz) || 1;
+      out.fx = tx / tl; out.fz = tz / tl; out.rot = Math.atan2(out.fx, out.fz);
       return out;
     }
     update(dt, focus, blockers) {
-      const tmp = {};
-      this._nearT += dt;
-      if (this._nearT > 1) { this._nearT = 0; this._refreshNear(focus); }
-      // 멀어진 주차 차는 플레이어 근처로 옮김
-      for (const pc of this.parked || []) {
-        if (!pc.placed || Math.hypot(pc.mesh.position.x - focus.x, pc.mesh.position.z - focus.z) > 230) { pc.placed = false; pc.mesh.visible = false; if (Math.random() < 0.3) this._placeParked(pc, focus); }
+      if (!this.roads.length) return;
+      dt = Math.min(dt, 0.1);
+      const far = HC.Q ? HC.Q.traffic : 260, far2 = far * far;
+      // 공간 격자 (16m 칸) — 앞차 찾기용
+      const G = this._grid; G.clear();
+      const gk = (x, z) => (Math.floor(x / 16) * 4096 + Math.floor(z / 16));
+      for (const c of this.cars) { const k = gk(c.x, c.z); let a = G.get(k); if (!a) G.set(k, a = []); a.push(c); }
+      const SG = this.world.signals;
+      // 교차로별: 다가오는 차(30m 안) · 회전 중인 차
+      const AP = this._ap || (this._ap = new Map()); AP.clear();
+      for (const c of this.cars) {
+        let k, e;
+        if (c.turn) { k = c.turn.node; e = { c, turn: true, T: c.turn }; }
+        else {
+          const R = this.roads[c.road], to = R.L - (c.dir > 0 ? R.k1 : R.k0) - c.s;
+          if (to > 30) continue;
+          k = this.key(c.dir > 0 ? R.x1 : R.x0, c.dir > 0 ? R.z1 : R.z0); e = { c, turn: false, to, fx: R.ux * c.dir, fz: R.uz * c.dir };
+        }
+        let a = AP.get(k); if (!a) AP.set(k, a = []); a.push(e);
       }
       for (const c of this.cars) {
-        const p = this._lanePos(c, tmp);
-        // 앞에 사람/플레이어/다른 차가 있으면 감속
-        let clear = true;
-        const fx = Math.sin(p.rot), fz = Math.cos(p.rot);
-        for (const b of blockers) {
-          const dx = b.x - p.x, dz = b.z - p.z, ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
-          if (ahead > 0 && ahead < 9 + c.len / 2 && side < 2.2) { clear = false; break; }
+        const fx = Math.sin(c.rot), fz = Math.cos(c.rot);
+        let target = c.turn ? (c.turn.sharp ? 6 : c.vmax * 0.8) : c.vmax;
+        if (c.hold > 0) { c.hold -= dt; target = 0; } // 사고·총격으로 멈춤
+        if (!c.turn) {
+          // 다음 교차로에서 꺾을 거면 미리 속도 줄이기
+          if (!c.next) c.next = this._pickNext(c);
+          const R0 = this.roads[c.road], toTurn = R0.L - (c.dir > 0 ? R0.k1 : R0.k0) - c.s;
+          if (c.next.sharp) target = Math.min(target, Math.sqrt(36 + 2 * 3.5 * Math.max(0, toTurn)));
+          // 교차로 들어가기 전 양보: 같은 차선으로 합류 중인 차가 있으면 기다림, 좌회전은 마주 오는 차에 양보
+          if (toTurn < 12) {
+            const list = AP.get(this.key(c.dir > 0 ? R0.x1 : R0.x0, c.dir > 0 ? R0.z1 : R0.z0)) || [];
+            const fx0 = R0.ux * c.dir, fz0 = R0.uz * c.dir;
+            let yieldTo = false;
+            for (const e of list) {
+              const o = e.c; if (o === c) continue;
+              if (e.turn) {
+                const T = e.T;
+                if (T.u < 0.85 && T.next.road === c.next.road && T.next.dir === c.next.dir) { yieldTo = true; break; } // 같은 곳으로 합류
+                if (c.next.left && T.u < 0.6 && T.fx0 * fx0 + T.fz0 * fz0 < -0.7 && !T.next.left) { yieldTo = true; break; } // 마주 오는 직진/우회전 차가 교차로 안에
+              } else if (c.next.left && e.fx * fx0 + e.fz * fz0 < -0.7 && o.next && !o.next.left && (e.to < 6 || (e.to < 26 && o.v > 1.5))) { yieldTo = true; break; } // 마주 오는 차가 곧 들어옴
+            }
+            if (yieldTo) { target = Math.min(target, Math.sqrt(2 * 5 * Math.max(0, toTurn - 0.5))); if (toTurn < 0.6) target = 0; }
+          }
         }
-        let far = Math.hypot(p.x - focus.x, p.z - focus.z) > (HC.Q ? HC.Q.traffic : 260);
-        if (far && Math.random() < 0.05 && this._respawnNear(c, focus)) { this._lanePos(c, p); far = false; }
-        const target = clear ? c.vmax : 0;
-        c.v += HC.clamp(target - c.v, -14 * dt, 4 * dt);
-        c.t += c.v * dt / p.L;
-        if (c.t >= 1) {
-          // 다음 도로 고르기
+        // 1) 앞차와 간격
+        let blk = null;
+        const cx = Math.floor(c.x / 16), cz = Math.floor(c.z / 16);
+        for (let ix = -1; ix <= 1; ix++) for (let iz = -1; iz <= 1; iz++) {
+          const a = G.get((cx + ix) * 4096 + cz + iz); if (!a) continue;
+          for (const o of a) {
+            if (o === c) continue;
+            const dx = o.x - c.x, dz = o.z - c.z, ahead = dx * fx + dz * fz;
+            if (ahead <= 0 || ahead > 30) continue;
+            const lat = Math.abs(dx * fz - dz * fx);
+            if (lat > 2.0) continue;
+            // 서로가 서로를 막는 경우(교차로 꼬임): 상대가 더 옆쪽에 있는 차가 먼저 감
+            if (o.blk === c) {
+              const ofx = Math.sin(o.rot), ofz = Math.cos(o.rot), latO = Math.abs(-dx * ofz + dz * ofx);
+              if (lat > latO + 0.1 || (Math.abs(lat - latO) <= 0.1 && c.i < o.i)) continue;
+            }
+            const gap = ahead - (c.len + o.len) / 2 - 2;
+            const vv = Math.max(0, gap) * 1.1 + (gap > 0 ? Math.min(o.v, c.vmax) * 0.5 : 0);
+            if (vv < target) { target = vv; blk = o; }
+          }
+        }
+        // 2) 사람 · 플레이어 · 버스
+        for (const b of blockers) {
+          const dx = b.x - c.x, dz = b.z - c.z;
+          if (Math.abs(dx) > 30 || Math.abs(dz) > 30) continue;
+          const ahead = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+          if (ahead > 0 && ahead < 14 + c.len / 2 && lat < 2.0) { const vv = Math.max(0, ahead - c.len / 2 - 2.5) * 1.0; if (vv < target) { target = vv; blk = 'p'; } }
+        }
+        // 3) 신호: 도로 끝 교차로의 내 방향 신호가 빨강/노랑이면 정지선 앞에서
+        c.sigWait = false;
+        if (SG && !c.turn) {
           const R = this.roads[c.road];
           const ex = c.dir > 0 ? R.x1 : R.x0, ez = c.dir > 0 ? R.z1 : R.z0;
-          const opts = (this.nodes.get(this.key(ex, ez)) || []).filter((i) => i !== c.road);
-          if (opts.length) {
-            const ni = opts[Math.floor(Math.random() * opts.length)], N = this.roads[ni];
-            c.road = ni; c.dir = Math.hypot(N.x0 - ex, N.z0 - ez) < Math.hypot(N.x1 - ex, N.z1 - ez) ? 1 : -1;
-          } else c.dir = -c.dir;
-          c.t = 0;
+          const n = SG.nodes.get(Math.round(ex) + ',' + Math.round(ez));
+          if (n) {
+            const vert = Math.abs(R.x1 - R.x0) < Math.abs(R.z1 - R.z0);
+            const st = SG.state(vert ? 'V' : 'H');
+            if (st !== 'g') {
+              const d = (R.L - c.s) - ((vert ? n.hw : n.vw) / 2 + 5.4 + c.len / 2);
+              const canStop = d > c.v * c.v / (2 * 6) - 0.5;
+              if (st === 'y' && !canStop && d > -0.3) c.sigGo = c.road;
+              if (c.sigGo !== c.road && d > -0.3 && (st === 'r' || canStop)) {
+                target = Math.min(target, d < 0.4 ? 0 : Math.sqrt(2 * 5 * Math.max(0, d - 0.3)));
+                c.sigWait = true;
+              }
+            }
+          }
         }
-        this._lanePos(c, tmp);
-        c.mesh.visible = !far;
-        if (far) continue;
-        c.mesh.position.set(tmp.x, this.world.groundAt ? Math.max(0, this.world.groundAt(tmp.x, tmp.z)) : 0, tmp.z);
-        // 부드러운 회전
-        let d = tmp.rot - c.mesh.rotation.y; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-        c.mesh.rotation.y += d * Math.min(1, dt * 6);
+        // 교차로에서 엇갈려 오래 꼬여 있으면(안 보이는 곳 8초, 보이는 곳 20초) 빠져나감.
+        // 같은 방향으로 줄 선 것(신호 대기 줄 등)은 꼬임이 아니므로 계속 기다림
+        let rd = blk && blk !== 'p' ? Math.abs(blk.rot - c.rot) % (Math.PI * 2) : 0; if (rd > Math.PI) rd = Math.PI * 2 - rd;
+        if (blk && blk !== 'p' && !c.sigWait && c.v < 0.3 && rd > 0.5) c.wait += dt; else c.wait = 0;
+        if (c.wait > (c.mesh.visible ? 20 : 8)) { target = 4; if (c.wait > (c.mesh.visible ? 23 : 11)) c.wait = 0; }
+        c.blk = blk && blk !== 'p' ? blk : null;
+        c.v += HC.clamp(target - c.v, -16 * dt, 3.5 * dt);
+        if (c.v < 0) c.v = 0;
+        // 4) 이동 (후진 없음: 항상 앞으로만)
+        const step = c.v * dt;
+        const out = this._tmp || (this._tmp = {});
+        if (c.turn) {
+          c.turn.u += step / c.turn.len;
+          if (c.turn.u >= 1) {
+            const over = (c.turn.u - 1) * c.turn.len;
+            c.road = c.turn.next.road; c.dir = c.turn.next.dir; c.s = c.turn.kS + over; c.turn = null; c.sigGo = -1;
+            this._lane(c.road, c.dir, c.s, out);
+          } else this._turnPos(c.turn, out);
+        } else {
+          c.s += step;
+          const R = this.roads[c.road], kE = c.dir > 0 ? R.k1 : R.k0;
+          if (c.s >= R.L - kE) {
+            const over = c.s - (R.L - kE);
+            this._makeTurn(c);
+            if (c.turn) { c.turn.u = Math.min(0.99, over / c.turn.len); this._turnPos(c.turn, out); }
+            else { c.s += over; this._lane(c.road, c.dir, c.s, out); }
+          }
+          else this._lane(c.road, c.dir, c.s, out);
+        }
+        c.x = out.x; c.z = out.z; c.rot = out.rot;
+        // 5) 그리기 (가까운 차만)
+        const ddx = c.x - focus.x, ddz = c.z - focus.z;
+        const vis = ddx * ddx + ddz * ddz < far2;
+        c.mesh.visible = vis;
+        if (!vis) continue;
+        c.mesh.position.set(c.x, this.world.groundAt ? Math.max(0, this.world.groundAt(c.x, c.z)) : 0, c.z);
+        c.mesh.rotation.y = c.rot;
         for (const w of c.mesh.userData.wheels) w.children.forEach((m) => { m.rotation.x += c.v * dt / 0.35; });
-        c.x = tmp.x; c.z = tmp.z;
       }
+      // 주차 차: 가까운 것만 보이기
+      for (const pc of this.parked) { const dx = pc.x - focus.x, dz = pc.z - focus.z; pc.mesh.visible = dx * dx + dz * dz < far2; }
     }
   };
 
@@ -485,10 +633,26 @@
         for (let i = 0; i < this.walks.length; i++) { const N = this.walks[i]; const mx = (N.x0 + N.x1) / 2, mz = (N.z0 + N.z1) / 2; if (Math.hypot(mx - focus.x, mz - focus.z) < 150) this._nearW.push(i); }
       }
       for (const p of this.people) {
+        // 차에 치이거나 총에 맞아 쓰러진 사람: 누워 있다가 일어남
+        if (p.down > 0) {
+          p.down -= dt;
+          const R = p.P.root;
+          R.position.set(p.x, (this.world.groundAt ? this.world.groundAt(p.x, p.z) : 0) + 0.18, p.z);
+          R.rotation.set(-Math.PI / 2, p.downRot || 0, 0, 'YXZ');
+          R.visible = active;
+          if (p.down <= 0) { R.rotation.set(0, R.rotation.y, 0, 'XYZ'); p.wait = 2; }
+          continue;
+        }
         const W = this.walks[p.w];
         const dx = W.x1 - W.x0, dz = W.z1 - W.z0, L = Math.hypot(dx, dz);
+        // 횡단보도: 차 신호가 빨간불이고, 다 건널 시간이 남았을 때만 출발. 건너는 중엔 끝까지 감
+        let hold = false;
+        const SG = this.world.signals;
+        if (W.cross && SG && !p.crossing && (p.dir > 0 ? p.t < 0.05 : p.t > 0.95)) {
+          if (SG.redLeft(W.cross) > L / p.v + 1) p.crossing = true; else hold = true;
+        }
         if (p.wait > 0) p.wait -= dt;
-        else p.t += p.v * dt / L * p.dir;
+        else if (!hold) p.t += p.v * dt / L * p.dir;
         if (p.t > 1 || p.t < 0) {
           p.t = HC.clamp(p.t, 0, 1);
           const ex = p.t >= 1 ? W.x1 : W.x0, ez = p.t >= 1 ? W.z1 : W.z0;
@@ -501,6 +665,7 @@
             if (Math.hypot(N.x1 - ex, N.z1 - ez) < 6) { best = i; p.t = 1; p.dir = -1; break; }
           }
           if (best >= 0) p.w = best; else { p.dir = -p.dir; if (Math.random() < 0.3) p.wait = 2 + Math.random() * 4; }
+          p.crossing = false;
         }
         const W2 = this.walks[p.w];
         const dx2 = W2.x1 - W2.x0, dz2 = W2.z1 - W2.z0, L2 = Math.hypot(dx2, dz2) || 1;
@@ -512,7 +677,7 @@
           for (let k = 0; k < 8 && NW.length; k++) {
             const i = NW[Math.floor(Math.random() * NW.length)], N = this.walks[i], t = Math.random();
             const wx = N.x0 + (N.x1 - N.x0) * t, wz = N.z0 + (N.z1 - N.z0) * t, d = Math.hypot(wx - focus.x, wz - focus.z);
-            if (d > 35 && d < 120) { p.w = i; p.t = t; break; }
+            if (d > 35 && d < 120 && !N.cross) { p.w = i; p.t = t; p.crossing = false; break; }
           }
         }
         p.P.root.visible = active && !far;
@@ -520,7 +685,7 @@
         if (!p.P.root.visible) continue;
         p.P.root.position.set(x, this.world.groundAt ? this.world.groundAt(x, z) : 0, z);
         p.P.root.rotation.y = Math.atan2(dx2 * p.dir, dz2 * p.dir);
-        HC.animatePerson(p.P, dt, p.wait > 0 ? 0 : p.v);
+        HC.animatePerson(p.P, dt, p.wait > 0 || hold ? 0 : p.v);
       }
     }
   };

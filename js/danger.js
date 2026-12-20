@@ -1,0 +1,748 @@
+// =====================================================================
+// 위험 · 사고 · 경찰
+//  · 내 HP(❤️), 차에 치이면 속도에 따라 까짐 / 골절 / 입원
+//  · 걸어 다닐 때 차를 통과하지 못함 (밀려남)
+//  · 차로 사람을 치면 경찰차 출동 → 현장에 있으면 사고 처리, 벗어나면 뺑소니 수배
+//  · 수배 중: 경찰차가 길을 따라 쫓아오며 총을 쏨 → 차 HP / 내 HP 감소
+//  · 내 차 HP = 100 - 손상도, 0 이면 고장 (주유소에서 견인·수리)
+//  · 총에 맞은 사람/경찰은 쓰러졌다가 다시 일어남 (g.onGunShot)
+// main.js 뒤에 로드되어 HC.Game / HC.Life 프로토타입에 기능을 덧붙임
+// =====================================================================
+(function (HC) {
+  'use strict';
+  const T = THREE;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const INJ = {
+    scrape: { name: '무릎 찰과상(까짐)', rank: 1, emoji: '🩹' },
+    sprain: { name: '발목 염좌', rank: 1, emoji: '🩹' },
+    fracture: { name: '다리 골절', rank: 2, emoji: '🦴' }
+  };
+
+  // ---------------- 경찰차 · 경찰관 모델 ----------------
+  function makePoliceCar() {
+    const m = HC.makeCar('sedan', 0xf8fafc);
+    const len = m.userData.len || 4.4;
+    const blue = new T.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 });
+    for (const k of [-1, 1]) { const st = new T.Mesh(new T.BoxGeometry(0.04, 0.22, len * 0.75), blue); st.position.set(k * 0.93, 0.72, 0); m.add(st); }
+    const bar = new T.Mesh(new T.BoxGeometry(1.1, 0.12, 0.28), new T.MeshStandardMaterial({ color: 0x222222 }));
+    bar.position.set(0, 1.58, -0.2); m.add(bar);
+    const red = new T.MeshBasicMaterial({ color: 0xff2020 }), blu = new T.MeshBasicMaterial({ color: 0x2060ff });
+    const l1 = new T.Mesh(new T.BoxGeometry(0.48, 0.13, 0.26), red); l1.position.set(-0.28, 1.62, -0.2); m.add(l1);
+    const l2 = new T.Mesh(new T.BoxGeometry(0.48, 0.13, 0.26), blu); l2.position.set(0.28, 1.62, -0.2); m.add(l2);
+    m.userData.lights = [l1, l2];
+    return m;
+  }
+  function makeOfficer(seed) {
+    const look = Object.assign({}, HC.randomLook(HC.rng(seed)), { top: 0x1e3a8a, topStyle: 'shirt', bottom: 0x111827, bottomStyle: 'pants', shoes: 0x111111, hat: 0x111827, hatStyle: 'cap', outer: null, scarf: null });
+    const P = HC.makePerson(look);
+    const gun = new T.Mesh(new T.BoxGeometry(0.06, 0.12, 0.24), new T.MeshStandardMaterial({ color: 0x111111, metalness: 0.6, roughness: 0.4 }));
+    gun.position.set(0.22, 1.25, 0.42); P.root.add(gun);
+    return P;
+  }
+
+  class Danger {
+    constructor(g) {
+      this.g = g;
+      this.group = new T.Group(); this.group.name = 'danger';
+      this.police = [];      // {mesh, off(경찰관), x,z,rot,v, path,pi, mode, hp, ...}
+      this.crime = null;     // 사고 현장 {x,z,kmh,t}
+      this.wanted = 0;       // 0 없음 · 1 뺑소니 · 2 총기 · 3 경찰 공격
+      this.lastKnown = null; this.lostT = 0;
+      this.hitCd = 0; this.fx = []; this.shake = 0; this._seed = 1;
+    }
+    get s() { return this.g.life.s; }
+
+    clear() {
+      for (const p of this.police) { this.group.remove(p.mesh); if (p.off) this.group.remove(p.off.root); }
+      this.police = []; this.crime = null; this.wanted = 0; this.lastKnown = null; this.lostT = 0;
+      for (const f of this.fx) this.group.remove(f.m); this.fx = [];
+      this._sirenStop();
+    }
+
+    // ================= 매 프레임 =================
+    update(dt) {
+      const g = this.g;
+      if (g.state !== 'play' || !g.life.s) return;
+      dt = Math.min(dt, 0.1);
+      if (this._wid !== g.worldId) { this.clear(); this._wid = g.worldId; this._graph = null; }
+      if (this.group.parent !== g.scene) g.scene.add(this.group);
+      const s = this.s;
+      if (s.hp == null) s.hp = 100;
+      // HP 자연 회복 (골절이면 60 까지만)
+      const inj = s.injury;
+      const cap = inj && inj.type === 'fracture' && !inj.cast ? 60 : 100;
+      if (s.hp < cap) s.hp = Math.min(cap, s.hp + dt * (inj ? 0.02 : 0.06));
+      this.hitCd -= dt;
+      if (!g.interior) {
+        if (!g.vehicle) this._footCollide();
+        this._updatePolice(dt);
+      } else if (this.wanted) {
+        // 건물 안에 숨어 있으면 조금씩 잠잠해짐
+        this.lostT += dt;
+        if (this.lostT > 60) this._lose();
+      }
+      this._updateFx(dt);
+      this._siren(dt);
+      this._hud();
+      if (this.shake > 0) { this.shake -= dt; const k = this.shake * 0.05; g.camera.position.x += rand(-k, k); g.camera.position.y += rand(-k, k); }
+    }
+
+    // ================= 걸을 때: 차 통과 막기 + 치이기 =================
+    _carsNear(x, z, r) {
+      const g = this.g, out = [];
+      const T2 = g.traffic;
+      if (T2) {
+        for (const c of T2.cars) if (Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) out.push({ mesh: c.mesh, len: c.len, v: c.v, ref: c, px: c.x, pz: c.z, rot: c.rot });
+        for (const c of T2.parked || []) if (c.placed && Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) out.push({ mesh: c.mesh, len: c.mesh.userData.len || 4.4, v: 0 });
+      }
+      for (const m of g.life.carMeshes.values()) if (m.parent && (!g.vehicle || g.vehicle.mesh !== m) && Math.abs(m.position.x - x) < r && Math.abs(m.position.z - z) < r) out.push({ mesh: m, len: m.userData.len || 4.4, v: 0 });
+      for (const p of this.police) if (Math.abs(p.x - x) < r && Math.abs(p.z - z) < r) out.push({ mesh: p.mesh, len: p.mesh.userData.len || 4.4, v: Math.abs(p.v), ref: p, police: true });
+      const bus = g.life._bus && g.life._bus.mesh;
+      if (bus && bus.parent && Math.abs(bus.position.x - x) < r + 4 && Math.abs(bus.position.z - z) < r + 4) out.push({ mesh: bus, len: bus.userData.len || 10, v: g.life._bus.v || 0 });
+      return out;
+    }
+    _footCollide() {
+      const g = this.g, P = g.pos, R = 0.38;
+      for (const c of this._carsNear(P.x, P.z, 9)) {
+        const m = c.mesh, r = c.rot != null ? c.rot : m.rotation.y, cs = Math.cos(r), sn = Math.sin(r);
+        const mx = c.px != null ? c.px : m.position.x, mz = c.pz != null ? c.pz : m.position.z;
+        const dx = P.x - mx, dz = P.z - mz;
+        let lz = dx * sn + dz * cs, lx = dx * cs - dz * sn;
+        const hw = 1.0 + R, hl = c.len / 2 + R;
+        if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
+        if (P.y > m.position.y + 1.6) continue; // 차 지붕 위
+        // 달리던 차에 치임
+        if (c.v > 2.5 && this.hitCd <= 0) {
+          this.hitCd = 2.5;
+          const fx = Math.sin(r), fz = Math.cos(r);
+          g.vel.set(fx * c.v * 0.5, 3.5, fz * c.v * 0.5);
+          if (c.ref) { if (c.police) c.ref.v = 0; else { c.ref.v = 0; c.ref.hold = 3; } }
+          this.hitByCar(c.v);
+        }
+        // 차 밖으로 밀어냄 (짧은 쪽으로)
+        const ox = hw - Math.abs(lx), oz = hl - Math.abs(lz);
+        if (ox < oz) lx += Math.sign(lx || 1) * (ox + 0.01); else lz += Math.sign(lz || 1) * (oz + 0.01);
+        const nx = mx + lx * cs + lz * sn, nz = mz - lx * sn + lz * cs;
+        if (!g._freeAt || g._freeAt(nx, nz, P.y)) { P.x = nx; P.z = nz; g.player.root.position.x = nx; g.player.root.position.z = nz; }
+      }
+    }
+
+    // ================= 부상 · HP =================
+    damage(n, why) {
+      const s = this.s;
+      s.hp = Math.max(0, s.hp - n);
+      if (HC.sound) HC.sound.play('bump');
+      this.shake = Math.max(this.shake, 0.25);
+      this._flash();
+      if (s.hp <= 0) this._down(why || '쓰러짐');
+    }
+    setInjury(type) {
+      const s = this.s, cur = s.injury;
+      if (cur && INJ[cur.type].rank >= INJ[type].rank) return;
+      s.injury = { type, day: this.g.clock.day };
+    }
+    hitByCar(v) {
+      const s = this.s, kmh = v * 3.6;
+      s.mood = Math.max(0, s.mood - Math.min(20, kmh / 3));
+      if (HC.sound) HC.sound.play(kmh > 20 ? 'crash' : 'bump');
+      this.shake = 0.6; this._flash();
+      if (kmh < 12) { s.hp = Math.max(1, s.hp - 5); this.g.ui.toast('🚗 차에 살짝 부딪혔어요. 조심!', 3); return; }
+      if (kmh < 25) { this.setInjury('scrape'); s.hp = Math.max(1, s.hp - rand(15, 25)); this.g.ui.toast(`🩹 ${Math.round(kmh)}km/h 차에 치여 무릎이 까졌어요! (하루 지나면 낫거나, 병원 "타박상 치료")`, 6); return; }
+      if (kmh < 45) {
+        this.setInjury('fracture'); s.hp = Math.max(1, s.hp - rand(40, 55));
+        this.g.ui.toast(`🦴 ${Math.round(kmh)}km/h 차에 치여 다리가 부러졌어요! 걷기가 느려져요 — 병원에서 "골절 깁스"를 받으세요`, 7);
+        if (s.hp <= 0) this._down('교통사고');
+        return;
+      }
+      s.hp = Math.max(0, s.hp - rand(70, 95));
+      this.setInjury('fracture');
+      this.admit(kmh > 70 || s.hp <= 0 ? 3 : 2, `${Math.round(kmh)}km/h 교통사고 중상`, true);
+    }
+    _down(why) {
+      if (this.wanted) { this.arrest(true); return; }
+      this.admit(2, why + ' — 의식을 잃었어요', true);
+    }
+    // 입원: 병원으로 옮겨 며칠 치료 (시간 흐름 + 병원비)
+    admit(days, why, emergency) {
+      const g = this.g, s = this.s, L = g.life;
+      if (this._admitting) return;
+      this._admitting = true;
+      g.ui.toast(`🚑 ${why} — 구급차로 병원에 실려 가요`, 5);
+      setTimeout(() => g.ui.fade(() => {
+        try {
+          this._leaveVehicle();
+          if (g.interior) g.exitInterior();
+          const hosp = (g.world.points || []).find((p) => p.kind === 'door' && p.data && p.data.type === 'hospital');
+          if (hosp) g.enterInterior(hosp);
+          g.clock.advance(days * 1440, (d) => L.onNewDay(d));
+          const daily = 50000, op = emergency ? 600000 : 0, cost = daily * days + op;
+          s.money -= cost; s.stats.spent += cost; if (L._log) L._log(-cost, '입원·수술비');
+          s.hp = 100;
+          if (s.injury && s.injury.type === 'fracture') { s.injury.cast = true; s.injury.healDay = g.clock.day + 4; }
+          else s.injury = null;
+          s.mood = Math.max(10, s.mood - 10);
+          g.ui.toast(`🏥 ${days}일 동안 입원 치료를 받았어요 · 병원비 ${HC.won(cost)}${s.injury ? ' · 다리에 깁스를 했어요 (며칠 뒤 풀어요)' : ''}`, 7);
+        } finally { this._admitting = false; }
+      }, '🚑 병원으로 이송 중…'), 900);
+    }
+    _leaveVehicle() {
+      const g = this.g;
+      if (!g.vehicle) return;
+      if (g.vehicle.kind === 'car') { g.vehicle.speed = 0; g.toggleVehicle(); }
+      if (g.vehicle) { g.vehicle = null; g.player.root.visible = true; }
+    }
+    // 병원 진료 (services2 의 진료 버튼에서 부름)
+    treat(t) {
+      const s = this.s, inj = s.injury;
+      s.hp = Math.min(100, s.hp + (t.heal || 0));
+      if (t.id === 'tr_admit') s.hp = 100;
+      if (!inj) return;
+      if (t.id === 'tr_cast' && inj.type === 'fracture') { inj.cast = true; inj.healDay = this.g.clock.day + 4; this.g.ui.toast('🦴 깁스를 했어요. 4일 뒤면 다 나아요 (그동안 조금 느리게 걸어요)', 6); return; }
+      if ((t.cures || []).includes(inj.type) || (t.id === 'tr_injury' && inj.type === 'scrape')) s.injury = null;
+    }
+    onNewDay(day) {
+      const inj = this.s.injury;
+      if (!inj) return;
+      if ((inj.type === 'scrape' || inj.type === 'sprain') && day - inj.day >= 1) { this.s.injury = null; this.g.ui.toast('🩹 까진 상처가 다 나았어요', 4); }
+      else if (inj.type === 'fracture' && inj.cast && day >= inj.healDay) { this.s.injury = null; this.g.ui.toast('🦴 깁스를 풀었어요. 다리가 다 나았어요!', 5); }
+    }
+    speedMul() {
+      const inj = this.s && this.s.injury;
+      if (!inj) return 1;
+      if (inj.type === 'fracture') return inj.cast ? 0.7 : 0.45;
+      return 0.9;
+    }
+
+    // ================= 사람을 치거나 쏨 =================
+    hitPerson(p, kmh, how) {
+      if (p.down > 0) return;
+      p.down = 45; p.downRot = Math.random() * Math.PI * 2;
+      if (HC.sound) HC.sound.play(how === 'gun' ? 'bump' : 'crash');
+      this.s.mood = Math.max(0, this.s.mood - 15);
+      if (how === 'gun') { this.raiseWanted(2, '🚨 총기 사용 신고! 경찰이 출동합니다'); return; }
+      if (this.wanted) { this.raiseWanted(this.wanted, null); return; }
+      // 교통사고 신고 → 경찰차 출동. 현장에 있으면 사고 처리, 떠나면 뺑소니
+      this.crime = { x: p.x, z: p.z, kmh, t: 0 };
+      this.g.ui.toast(`🚑 사람을 쳤어요 (${Math.round(kmh)}km/h)! 경찰이 출동합니다 — 현장을 떠나면 뺑소니예요`, 7);
+      this._dispatch(1, this.crime);
+    }
+    raiseWanted(level, msg) {
+      const was = this.wanted;
+      this.wanted = Math.max(this.wanted, level);
+      this.lostT = 0;
+      const me = this._me(); this.lastKnown = { x: me.x, z: me.z };
+      if (msg && this.wanted > was) this.g.ui.toast(msg, 6);
+      this.crime = null;
+      for (const p of this.police) if (p.mode !== 'leave') p.mode = 'chase';
+      const need = Math.min(4, this.wanted + 1) - this.police.filter((p) => p.mode !== 'leave' && p.hp > 0).length;
+      if (need > 0) this._dispatch(need, null);
+    }
+    _me() { const g = this.g; return g.vehicle ? g.vehicle.mesh.position : g.pos; }
+
+    // ================= 도로 그래프 (경찰차 길찾기) =================
+    _buildGraph() {
+      const TR = this.g.traffic; if (!TR || !TR.roads || !TR.roads.length) return null;
+      const pos = new Map(), adj = new Map();
+      TR.roads.forEach((R) => {
+        const a = TR.key(R.x0, R.z0), b = TR.key(R.x1, R.z1);
+        if (!pos.has(a)) pos.set(a, { x: R.x0, z: R.z0 }); if (!pos.has(b)) pos.set(b, { x: R.x1, z: R.z1 });
+        if (!adj.has(a)) adj.set(a, []); if (!adj.has(b)) adj.set(b, []);
+        const L = Math.hypot(R.x1 - R.x0, R.z1 - R.z0);
+        adj.get(a).push({ k: b, L }); adj.get(b).push({ k: a, L });
+      });
+      return { pos, adj };
+    }
+    _nearestNode(x, z, minD) {
+      const G = this._graph; let best = null, bd = 1e18;
+      for (const [k, p] of G.pos) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd && d >= (minD || 0)) { bd = d; best = k; } }
+      return best;
+    }
+    _path(fx, fz, tx, tz) {
+      const G = this._graph; if (!G) return [{ x: tx, z: tz }];
+      const s0 = this._nearestNode(fx, fz), t0 = this._nearestNode(tx, tz);
+      if (!s0 || !t0) return [{ x: tx, z: tz }];
+      const gS = new Map([[s0, 0]]), came = new Map(), open = [s0], closed = new Set();
+      const h = (k) => { const p = G.pos.get(k), q = G.pos.get(t0); return Math.hypot(p.x - q.x, p.z - q.z); };
+      let guard = 0;
+      while (open.length && guard++ < 4000) {
+        let bi = 0; for (let i = 1; i < open.length; i++) if (gS.get(open[i]) + h(open[i]) < gS.get(open[bi]) + h(open[bi])) bi = i;
+        const cur = open.splice(bi, 1)[0];
+        if (cur === t0) break;
+        closed.add(cur);
+        for (const e of G.adj.get(cur) || []) {
+          if (closed.has(e.k)) continue;
+          const ng = gS.get(cur) + e.L;
+          if (!gS.has(e.k) || ng < gS.get(e.k)) { gS.set(e.k, ng); came.set(e.k, cur); if (!open.includes(e.k)) open.push(e.k); }
+        }
+      }
+      const pts = []; let k = t0;
+      if (k !== s0 && !came.has(k)) return [G.pos.get(s0), { x: tx, z: tz }];
+      while (k) { pts.unshift(G.pos.get(k)); if (k === s0) break; k = came.get(k); }
+      pts.push({ x: tx, z: tz });
+      return pts.map((p) => ({ x: p.x, z: p.z }));
+    }
+    _losClear(ax, az, bx, bz) {
+      const C = this.g.world.colliders, q = [], d = Math.hypot(bx - ax, bz - az), n = Math.ceil(d / 2.5);
+      for (let i = 1; i < n; i++) {
+        const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n;
+        for (const c of C.query(x - 0.6, x + 0.6, z - 0.6, z + 0.6, q)) if (c.tag !== 'walk' && c.tag !== 'trigger' && c.tag !== 'ice' && c.tag !== 'water' && c.y1 > 0.6 && c.y0 < 1.6 && x > c.x0 - 0.6 && x < c.x1 + 0.6 && z > c.z0 - 0.6 && z < c.z1 + 0.6) return false;
+      }
+      return true;
+    }
+
+    // ================= 경찰 출동 =================
+    _dispatch(n, scene) {
+      const g = this.g;
+      if (!this._graph) this._graph = this._buildGraph();
+      if (!this._graph) return;
+      const tgt = scene || this.lastKnown || this._me();
+      for (let i = 0; i < n; i++) {
+        // 보이지 않을 만큼 떨어진 교차로에서 출발 (170~320m)
+        const cand = [];
+        for (const [k, p] of this._graph.pos) { const d = Math.hypot(p.x - tgt.x, p.z - tgt.z); if (d > 170 && d < 320) cand.push(p); }
+        let sp = cand.length ? cand[Math.floor(Math.random() * cand.length)] : this._graph.pos.get(this._nearestNode(tgt.x, tgt.z, 60));
+        if (!sp) return;
+        const mesh = makePoliceCar();
+        mesh.position.set(sp.x, 0, sp.z);
+        this.group.add(mesh);
+        const pc = { mesh, x: sp.x, z: sp.z, rot: Math.atan2(tgt.x - sp.x, tgt.z - sp.z), v: 0, hp: 100, mode: scene ? 'respond' : 'chase', path: null, pi: 0, replan: 0, shootT: rand(1, 2), off: null, offDown: 0, stuck: 0 };
+        mesh.rotation.y = pc.rot;
+        this.police.push(pc);
+      }
+    }
+    _updatePolice(dt) {
+      const g = this.g, me = this._me();
+      // 사고 현장: 경찰 오기 전에 80m 넘게 떠나면 뺑소니
+      if (this.crime) {
+        this.crime.t += dt;
+        const d = Math.hypot(me.x - this.crime.x, me.z - this.crime.z);
+        if (d > 80) this.raiseWanted(1, '🚨 뺑소니! 경찰이 쫓아옵니다 — 경찰서에 자수하거나 멀리 따돌리세요');
+      }
+      // 수배: 가까운 경찰이 있으면 위치가 알려짐, 없으면 따돌리는 중
+      if (this.wanted) {
+        let near = 1e9;
+        for (const p of this.police) if (p.mode === 'chase' && p.hp > 0) near = Math.min(near, Math.hypot(p.x - me.x, p.z - me.z));
+        if (near < 130) { this.lastKnown = { x: me.x, z: me.z }; this.lostT = 0; }
+        else { this.lostT += dt; if (this.lostT > 30) this._lose(); }
+        const need = Math.min(4, this.wanted + 1) - this.police.filter((p) => p.mode === 'chase' && p.hp > 0).length;
+        this._reinT = (this._reinT || 0) - dt;
+        if (need > 0 && this._reinT <= 0) { this._reinT = 12; this._dispatch(1, null); }
+      }
+      const blink = Math.floor(performance.now() / 180) % 2;
+      for (let i = this.police.length - 1; i >= 0; i--) {
+        const p = this.police[i];
+        p.mesh.userData.lights[0].visible = !!blink; p.mesh.userData.lights[1].visible = !blink;
+        if (p.mode === 'leave') {
+          const d = Math.hypot(p.x - me.x, p.z - me.z);
+          if (d > 260 || (p.path && p.pi >= p.path.length)) { this.group.remove(p.mesh); if (p.off) this.group.remove(p.off.root); this.police.splice(i, 1); continue; }
+        }
+        this._drivePolice(p, dt, me);
+      }
+    }
+    _drivePolice(p, dt, me) {
+      const g = this.g;
+      const target = p.mode === 'respond' && this.crime ? this.crime : p.mode === 'chase' ? (this.lastKnown || me) : null;
+      const distMe = Math.hypot(p.x - me.x, p.z - me.z);
+      if (p.hp <= 0) { p.v = 0; this._officer(p, dt, me, distMe); this._smoke(p, dt); return; }
+      // 길 계획
+      p.replan -= dt;
+      if (target && (!p.path || (p.replan <= 0 && Math.hypot(target.x - (p.tgtX || 0), target.z - (p.tgtZ || 0)) > 15))) {
+        p.replan = 3; p.tgtX = target.x; p.tgtZ = target.z;
+        p.path = this._path(p.x, p.z, target.x, target.z); p.pi = 0;
+        // 이미 지나온 교차로는 건너뜀 (되돌아가지 않게)
+        while (p.pi < p.path.length - 1) {
+          const a = p.path[p.pi], b = p.path[p.pi + 1];
+          if (Math.hypot(a.x - p.x, a.z - p.z) < 8 || (p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z) > 0) p.pi++; else break;
+        }
+      }
+      if (p.mode === 'leave' && !p.path) { const far = this._graph && this._graph.pos.get(this._nearestNode(p.x + (p.x - me.x) * 3, p.z + (p.z - me.z) * 3)); p.path = this._path(p.x, p.z, far ? far.x : p.x + 300, far ? far.z : p.z); p.pi = 0; }
+      // 목표 지점: 가깝고 막힘이 없으면 바로, 아니면 길 따라
+      let gx, gz, stopAt = 0;
+      const tgtD = target ? Math.hypot(target.x - p.x, target.z - p.z) : 1e9;
+      if (target && tgtD < 50 && this._losClear(p.x, p.z, target.x, target.z)) { gx = target.x; gz = target.z; stopAt = p.mode === 'respond' ? 9 : (g.vehicle ? 10 : 14); }
+      else if (p.path && p.pi < p.path.length) {
+        const w = p.path[p.pi]; gx = w.x; gz = w.z;
+        if (Math.hypot(gx - p.x, gz - p.z) < 7) p.pi++;
+      } else { gx = p.x; gz = p.z; }
+      const dx = gx - p.x, dz = gz - p.z, d = Math.hypot(dx, dz);
+      let want = Math.atan2(dx, dz), da = want - p.rot; while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
+      let tv = p.mode === 'leave' ? 14 : 22;
+      if (Math.abs(da) > 0.5) tv = 7;
+      if (stopAt) tv = Math.min(tv, Math.max(0, (d - stopAt) * 1.2));
+      if (d < 1) tv = 0;
+      // 앞에 차(일반 차/내 차)가 있으면 속도 줄임
+      const fx = Math.sin(p.rot), fz = Math.cos(p.rot);
+      const TR = g.traffic;
+      if (TR) for (const c of TR.cars) { const ax = c.x - p.x, az = c.z - p.z; if (Math.abs(ax) > 14 || Math.abs(az) > 14) continue; const ah = ax * fx + az * fz, lat = Math.abs(ax * fz - az * fx); if (ah > 0 && ah < 9 && lat < 2.2) tv = Math.min(tv, Math.max(2, (ah - 5) * 1.5)); }
+      p.v += HC.clamp(tv - p.v, -18 * dt, 7 * dt);
+      if (p.v > 1) p.rot += HC.clamp(da, -2.2 * dt, 2.2 * dt) * Math.min(1, p.v / 5);
+      const nx = p.x + Math.sin(p.rot) * p.v * dt, nz = p.z + Math.cos(p.rot) * p.v * dt;
+      // 내 차와 겹치지 않게
+      if (!(g.vehicle && g.vehicle.mesh && Math.hypot(nx - g.vehicle.mesh.position.x, nz - g.vehicle.mesh.position.z) < 4.6)) { p.x = nx; p.z = nz; } else p.v = 0;
+      p.mesh.position.set(p.x, g.world.groundAt ? Math.max(0, g.world.groundAt(p.x, p.z)) : 0, p.z);
+      p.mesh.rotation.y = p.rot;
+      for (const w of p.mesh.userData.wheels || []) w.children.forEach((m) => { m.rotation.x += p.v * dt / 0.35; });
+      // 사고 현장 도착 → 사고 처리
+      if (p.mode === 'respond' && this.crime && Math.hypot(p.x - this.crime.x, p.z - this.crime.z) < 14 && p.v < 1) this._settle(p);
+      if (p.mode === 'chase') this._officer(p, dt, me, distMe);
+    }
+    // 사고 현장에서 처리: 치료비·합의금·벌금
+    _settle(p) {
+      const s = this.s, L = this.g.life, kmh = this.crime.kmh;
+      const cost = Math.round((800000 + kmh * kmh * 900) / 10000) * 10000;
+      s.money -= cost; s.stats.spent += cost; if (L._log) L._log(-cost, '교통사고 합의금·벌금');
+      this.g.ui.toast(`👮 사고 처리 완료 — 피해자 치료비·합의금과 벌금 ${HC.won(cost)}. 현장을 지켜서 뺑소니는 아니에요.`, 8);
+      this.crime = null;
+      for (const q of this.police) { q.mode = 'leave'; q.path = null; }
+    }
+    // 경찰관: 차가 서면 내려서, 달리는 중이면 창밖으로 총을 쏨
+    _officer(p, dt, me, distMe) {
+      const g = this.g;
+      if (!p.off) { p.off = makeOfficer(this._seed++); p.off.root.visible = false; this.group.add(p.off.root); }
+      const O = p.off;
+      if (p.offDown > 0) { p.offDown -= dt; O.root.rotation.x = -Math.PI / 2; O.root.position.y = 0.3; if (p.offDown <= 0) { O.root.rotation.x = 0; } return; }
+      const out = p.v < 0.5 && distMe < 45;
+      O.root.visible = out;
+      if (out) {
+        const sx = Math.cos(p.rot), sz = -Math.sin(p.rot);
+        O.root.position.set(p.x - sx * 2.0, p.mesh.position.y, p.z - sz * 2.0);
+        O.root.rotation.set(0, Math.atan2(me.x - O.root.position.x, me.z - O.root.position.z), 0);
+        HC.animatePerson(O, dt, 0);
+        // 걸어서 도망 안 가고 가까이 서 있으면 체포
+        if (!g.vehicle && distMe < 3.5) { this._arrestT = (this._arrestT || 0) + dt; if (this._arrestT > 2) { this._arrestT = 0; this.arrest(false); return; } } else this._arrestT = 0;
+      }
+      // 사격
+      p.shootT -= dt;
+      if (p.shootT <= 0 && distMe < (out ? 45 : 30) && this._losClear(p.x, p.z, me.x, me.z)) {
+        p.shootT = rand(0.55, 1.0);
+        const from = out ? new T.Vector3(O.root.position.x, p.mesh.position.y + 1.3, O.root.position.z) : new T.Vector3(p.x, p.mesh.position.y + 1.3, p.z);
+        const mv = g.vehicle ? Math.abs(g.vehicle.speed) : Math.hypot(g.vel.x, g.vel.z);
+        const chance = HC.clamp(0.55 - distMe / 90 - mv / 35, 0.1, 0.5);
+        const hit = Math.random() < chance;
+        const to = new T.Vector3(me.x + (hit ? 0 : rand(-2.5, 2.5)), (g.vehicle ? g.vehicle.mesh.position.y : g.pos.y) + (hit ? 1.0 : rand(0.3, 2.2)), me.z + (hit ? 0 : rand(-2.5, 2.5)));
+        this._tracer(from, to);
+        this._gunSound(distMe);
+        if (hit) {
+          if (g.vehicle && g.vehicle.car) {
+            const car = g.vehicle.car;
+            car.damage = Math.min(100, (car.damage || 0) + rand(3, 6));
+            if (HC.sound) HC.sound.play('bump');
+            if (car.damage >= 100) g.ui.toast('💥 차가 총에 맞아 고장났어요! 내려서(F) 도망치거나 자수하세요', 5);
+          } else if (g.vehicle) { this.damage(rand(4, 8), '총상'); }
+          else this.damage(rand(5, 9), '총상');
+        }
+      }
+    }
+    _lose() {
+      this.g.ui.toast('😮‍💨 경찰을 따돌렸어요. 수배가 풀렸습니다', 5);
+      this.wanted = 0; this.lastKnown = null; this.lostT = 0; this.crime = null;
+      for (const p of this.police) { p.mode = 'leave'; p.path = null; }
+    }
+    // 체포(또는 쓰러짐): 벌금 + 유치장 하루
+    arrest(hurt) {
+      const g = this.g, s = this.s, L = g.life;
+      if (this._admitting) return;
+      const fine = [0, 3000000, 10000000, 20000000][this.wanted] || 3000000;
+      this.wanted = 0; this.crime = null; this.lastKnown = null;
+      for (const p of this.police) { p.mode = 'leave'; p.path = null; }
+      this._admitting = true;
+      g.ui.toast(hurt ? '🚑 쓰러져서 경찰에 붙잡혔어요' : '👮 경찰에 체포됐어요', 5);
+      setTimeout(() => g.ui.fade(() => {
+        try {
+          this._leaveVehicle();
+          if (g.interior) g.exitInterior();
+          s.money -= fine; s.stats.spent += fine; if (L._log) L._log(-fine, '벌금');
+          g.clock.advance(hurt ? 2 * 1440 : 1440, (d) => L.onNewDay(d));
+          if (hurt) { s.hp = 100; if (s.injury && s.injury.type === 'fracture') { s.injury.cast = true; s.injury.healDay = g.clock.day + 4; } }
+          s.hp = Math.max(s.hp, 60);
+          s.mood = Math.max(5, s.mood - 25);
+          const ps = (g.world.points || []).find((p) => p.kind === 'door' && p.data && p.data.type === 'police');
+          if (ps) { const ox = Math.sin(ps.rotY || 0), oz = Math.cos(ps.rotY || 0); g.placeAt({ x: ps.x + ox * 2, z: ps.z + oz * 2, rotY: ps.rotY || 0 }); }
+          g.ui.toast(`⚖️ ${hurt ? '병원 치료 후 ' : ''}유치장에서 하루를 보내고 벌금 ${HC.won(fine)}을 냈어요`, 7);
+        } finally { this._admitting = false; }
+      }, '👮 경찰서로 연행 중…'), 900);
+    }
+    // 경찰서 민원실에서 자수
+    surrender() {
+      if (!this.wanted && !this.crime) return false;
+      const s = this.s, L = this.g.life;
+      const fine = this.crime ? 1500000 : ([0, 2000000, 7000000, 15000000][this.wanted] || 2000000);
+      s.money -= fine; s.stats.spent += fine; if (L._log) L._log(-fine, '자수 · 벌금');
+      this.wanted = 0; this.crime = null; this.lastKnown = null;
+      for (const p of this.police) { p.mode = 'leave'; p.path = null; }
+      this.g.ui.toast(`🙇 자수했어요. 벌금 ${HC.won(fine)}을 내고 수배가 풀렸어요`, 6);
+      return true;
+    }
+
+    // ================= 총 맞기 판정 (gun.js 가 쏠 때마다 부름) =================
+    onShot(origin, dir, info) {
+      const g = this.g;
+      if (g.interior) return null;
+      const maxD = 180;
+      // 벽에 막히는 거리
+      let wallT = maxD;
+      const C = g.world.colliders, q = [];
+      if (info && info.wallDist != null) wallT = Math.min(maxD, info.wallDist); // gun.js 가 이미 벽까지 거리를 계산함
+      else for (let t = 1; t < maxD; t += 0.8) {
+        const x = origin.x + dir.x * t, y = origin.y + dir.y * t, z = origin.z + dir.z * t;
+        if (g.world.groundAt && y < g.world.groundAt(x, z) - 0.05) { wallT = t; break; }
+        let hit = false;
+        for (const c of C.query(x - 0.05, x + 0.05, z - 0.05, z + 0.05, q)) if (c.tag !== 'trigger' && c.tag !== 'water' && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && y > c.y0 && y < c.y1) { hit = true; break; }
+        if (hit) { wallT = t; break; }
+      }
+      let best = null, bt = wallT;
+      // 사람(원기둥)
+      const cyl = (px, py, pz, r, h, ref, kind) => {
+        const ox = origin.x - px, oz = origin.z - pz;
+        const a = dir.x * dir.x + dir.z * dir.z; if (a < 1e-6) return;
+        const b = 2 * (ox * dir.x + oz * dir.z), c = ox * ox + oz * oz - r * r, disc = b * b - 4 * a * c;
+        if (disc < 0) return;
+        const t = (-b - Math.sqrt(disc)) / (2 * a);
+        if (t < 0.3 || t >= bt) return;
+        const y = origin.y + dir.y * t;
+        if (y < py || y > py + h) return;
+        bt = t; best = { ref, kind };
+      };
+      if (g.crowd) for (const p of g.crowd.people) if (p.P.root.visible && !(p.down > 0)) cyl(p.x, p.P.root.position.y, p.z, 0.32, 1.75, p, 'person');
+      for (const pc of this.police) if (pc.off && pc.off.root.visible && !(pc.offDown > 0)) cyl(pc.off.root.position.x, pc.off.root.position.y, pc.off.root.position.z, 0.32, 1.8, pc, 'officer');
+      // 차(상자)
+      const box = (m, len, ref, kind) => {
+        const r = m.rotation.y, cs = Math.cos(r), sn = Math.sin(r);
+        const ox = origin.x - m.position.x, oz = origin.z - m.position.z, oy = origin.y - m.position.y;
+        const lo = [ox * cs - oz * sn, oy, ox * sn + oz * cs], ld = [dir.x * cs - dir.z * sn, dir.y, dir.x * sn + dir.z * cs];
+        const mn = [-1, 0.2, -len / 2], mx = [1, 1.55, len / 2];
+        let t0 = 0, t1 = bt;
+        for (let i = 0; i < 3; i++) {
+          if (Math.abs(ld[i]) < 1e-6) { if (lo[i] < mn[i] || lo[i] > mx[i]) return; continue; }
+          let a = (mn[i] - lo[i]) / ld[i], b = (mx[i] - lo[i]) / ld[i]; if (a > b) { const tt = a; a = b; b = tt; }
+          t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return;
+        }
+        if (t0 > 0.3 && t0 < bt) { bt = t0; best = { ref, kind }; }
+      };
+      for (const pc of this.police) box(pc.mesh, pc.mesh.userData.len || 4.4, pc, 'pcar');
+      if (g.traffic) for (const c of g.traffic.cars) if (c.mesh.visible && Math.abs(c.x - origin.x) < maxD && Math.abs(c.z - origin.z) < maxD) box(c.mesh, c.len, c, 'car');
+      const point = new T.Vector3(origin.x + dir.x * bt, origin.y + dir.y * bt, origin.z + dir.z * bt);
+      if (best) this._spark(point, true); // 벽 자국은 gun.js 가 그림
+      if (!best) return { point, kind: bt < maxD ? 'wall' : null };
+      const R = best.ref;
+      if (best.kind === 'person') this.hitPerson(R, 0, 'gun');
+      else if (best.kind === 'officer') { R.offDown = 25; if (HC.sound) HC.sound.play('bump'); this.raiseWanted(3, '🚨 경찰관이 총에 맞았어요! 경찰 지원 병력이 몰려옵니다'); }
+      else if (best.kind === 'pcar') { R.hp = Math.max(0, R.hp - 6); if (R.hp <= 0 && !R.dead) { R.dead = true; this.g.ui.toast('💥 경찰차가 멈췄어요', 3); } this.raiseWanted(Math.max(2, this.wanted), '🚨 경찰차에 총격! 수배 단계가 올라갑니다'); }
+      else if (best.kind === 'car') { R.hold = 6; R.v = 0; if (!this.wanted) this.raiseWanted(2, '🚨 총기 사용 신고! 경찰이 출동합니다'); }
+      return { point, kind: best.kind };
+    }
+
+    // ================= 효과 =================
+    _tracer(a, b) {
+      const len = a.distanceTo(b);
+      const m = new T.Mesh(new T.CylinderGeometry(0.02, 0.02, len, 4, 1, true), new T.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.9 }));
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      this.group.add(m); this.fx.push({ m, t: 0.07 });
+      const f = new T.Mesh(new T.SphereGeometry(0.16, 6, 4), new T.MeshBasicMaterial({ color: 0xffd36b }));
+      f.position.copy(a); this.group.add(f); this.fx.push({ m: f, t: 0.05 });
+    }
+    _spark(p, hitSomething) {
+      const m = new T.Mesh(new T.SphereGeometry(hitSomething ? 0.12 : 0.08, 5, 4), new T.MeshBasicMaterial({ color: hitSomething ? 0xff5533 : 0xd6d3c4 }));
+      m.position.copy(p); this.group.add(m); this.fx.push({ m, t: 0.12 });
+    }
+    _smoke(p, dt) {
+      p._smT = (p._smT || 0) - dt; if (p._smT > 0) return; p._smT = 0.25;
+      const m = new T.Mesh(new T.SphereGeometry(0.5, 6, 5), new T.MeshBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.5 }));
+      m.position.set(p.x + Math.sin(p.rot) * 1.6, p.mesh.position.y + 1.2, p.z + Math.cos(p.rot) * 1.6);
+      this.group.add(m); this.fx.push({ m, t: 1.6, rise: 1.2 });
+    }
+    _updateFx(dt) {
+      for (let i = this.fx.length - 1; i >= 0; i--) {
+        const f = this.fx[i]; f.t -= dt;
+        if (f.rise) { f.m.position.y += f.rise * dt; f.m.scale.multiplyScalar(1 + dt * 0.8); f.m.material.opacity = Math.max(0, f.t / 1.6 * 0.5); }
+        if (f.t <= 0) { this.group.remove(f.m); f.m.geometry.dispose(); f.m.material.dispose(); this.fx.splice(i, 1); }
+      }
+    }
+    _flash() {
+      const el = HC.$('hurt-flash'); if (!el) return;
+      el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    }
+    _gunSound(dist) {
+      const g = this.g;
+      if (g.gun && g.gun.playShotAt) { try { g.gun.playShotAt(dist); return; } catch (e) { /* 아래 합성음 */ } }
+      const B = HC.sound && !HC.sound.muted && HC.sound.bus && HC.sound.bus(); if (!B) return;
+      const c = B.ctx, t = c.currentTime + Math.min(0.3, dist / 343);
+      const src = c.createBufferSource(); src.buffer = B.noise;
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Math.max(700, 5000 - dist * 60);
+      const gn = c.createGain(); const v = Math.min(0.9, 9 / (dist + 6));
+      gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      src.connect(f); f.connect(gn); gn.connect(B.sfx); src.start(t, Math.random(), 0.4);
+    }
+    // 사이렌: 가장 가까운 경찰차 거리에 따라 크기
+    _siren(dt) {
+      const g = this.g;
+      let near = 1e9;
+      if (!g.interior) for (const p of this.police) if (p.mode !== 'leave' && p.hp > 0) near = Math.min(near, Math.hypot(p.x - g.pos.x, p.z - g.pos.z));
+      const vol = near < 400 ? Math.min(0.12, 6 / (near + 20)) : 0;
+      if (!vol) { this._sirenStop(); return; }
+      const B = HC.sound && !HC.sound.muted && HC.sound.bus && HC.sound.bus(); if (!B) return;
+      if (!this._sir) {
+        const c = B.ctx, o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), gn = c.createGain();
+        o.type = 'sawtooth'; o.frequency.value = 760; lfo.frequency.value = 0.45; lg.gain.value = 230;
+        lfo.connect(lg); lg.connect(o.frequency);
+        const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.8;
+        gn.gain.value = 0; o.connect(f); f.connect(gn); gn.connect(B.sfx); o.start(); lfo.start();
+        this._sir = { o, lfo, gn, c };
+      }
+      this._sir.gn.gain.setTargetAtTime(vol, this._sir.c.currentTime, 0.2);
+    }
+    _sirenStop() { if (this._sir) { try { this._sir.o.stop(); this._sir.lfo.stop(); } catch (e) { /* 이미 멈춤 */ } this._sir = null; } }
+    _hud() {
+      this._hT = (this._hT || 0) + 1; if (this._hT % 6) return;
+      const s = this.s, el = HC.$('h-hp');
+      if (el) { const v = Math.round(s.hp); el.style.width = v + '%'; el.parentElement.classList.toggle('low', v < 30); el.parentElement.title = `HP ${v}${s.injury ? ' · ' + INJ[s.injury.type].name + (s.injury.cast ? ' (깁스)' : '') : ''}`; }
+      const inj = HC.$('h-injury');
+      if (inj) { inj.textContent = s.injury ? `${INJ[s.injury.type].emoji} ${INJ[s.injury.type].name}${s.injury.cast ? ' · 깁스' : ''}` : ''; inj.classList.toggle('hidden', !s.injury); }
+      const w = HC.$('h-wanted');
+      if (w) {
+        const on = this.wanted > 0 || !!this.crime;
+        w.classList.toggle('hidden', !on);
+        if (on) w.textContent = this.wanted ? `🚨 수배 중 ${'★'.repeat(this.wanted)}${this.lostT > 3 ? ` · 따돌리는 중 ${Math.max(0, Math.ceil((this.g.interior ? 60 : 30) - this.lostT))}초` : ''}` : '🚑 사고 현장 — 경찰이 오는 중 (떠나면 뺑소니)';
+      }
+    }
+    blockers(list) {
+      for (const p of this.police) list.push({ x: p.x, z: p.z });
+      if (this.g.crowd) { /* 쓰러진 사람도 그대로 crowd 에 있음 */ }
+    }
+  }
+  HC.Danger = Danger;
+
+  // ================= 게임에 붙이기 =================
+  const GP = HC.Game.prototype, LP = HC.Life.prototype;
+  const dz = (g) => { if (!g.danger) { g.danger = HC.danger = new Danger(g); g.onGunShot = (o, d, dmg, info) => g.danger.onShot(o, d, info); } return g.danger; };
+
+  const _step = GP.step;
+  GP.step = function (dt) { _step.call(this, dt); if (this.state === 'play') dz(this).update(dt); };
+
+  // 내 차가 경찰차와도 부딪힘
+  const _carAt = GP._carAt;
+  GP._carAt = function (px, pz, self) {
+    const r = _carAt.call(this, px, pz, self);
+    if (r || !this.danger) return r;
+    for (const p of this.danger.police) {
+      const m = p.mesh, dx = px - m.position.x, dzz = pz - m.position.z;
+      if (dx * dx + dzz * dzz > 49) continue;
+      const a = m.rotation.y, lz = dx * Math.sin(a) + dzz * Math.cos(a), lx = dx * Math.cos(a) - dzz * Math.sin(a);
+      if (Math.abs(lx) < 1.05 && Math.abs(lz) < (m.userData.len || 4.4) / 2 + 0.1) return { mesh: m, police: p, mine: false };
+    }
+    return null;
+  };
+
+  // 운전 중 사람 치기
+  const _uv = GP.updateVehicle;
+  GP.updateVehicle = function (dt) {
+    _uv.call(this, dt);
+    const v = this.vehicle;
+    if (!v || v.kind !== 'car' || !this.crowd) return;
+    const spd = Math.abs(v.speed); if (spd < 1.5) return;
+    const m = v.mesh, r = m.rotation.y, cs = Math.cos(r), sn = Math.sin(r), hl = (m.userData.len || 4.4) / 2 + 0.35;
+    for (const p of this.crowd.people) {
+      if (p.down > 0 || p.x == null) continue;
+      const dx = p.x - m.position.x, dzz = p.z - m.position.z;
+      if (Math.abs(dx) > 6 || Math.abs(dzz) > 6) continue;
+      const lz = dx * sn + dzz * cs, lx = dx * cs - dzz * sn;
+      if (Math.abs(lx) < 1.3 && Math.abs(lz) < hl) {
+        dz(this).hitPerson(p, spd * 3.6, 'car');
+        v.speed *= 0.6;
+        if (v.car) v.car.damage = Math.min(100, (v.car.damage || 0) + spd * 0.3);
+      }
+    }
+  };
+  // 고장 난 차는 못 탐
+  const _ec = GP.enterCar;
+  GP.enterCar = function (car) {
+    const rec = car && (car.car || car.rec || car);
+    const dmg = rec && rec.damage != null ? rec.damage : (car && car.damage);
+    if (dmg >= 100) { this.ui.toast('🔧 차가 고장났어요. 주유소에서 "견인·수리"를 맡기세요', 4); return; }
+    return _ec.call(this, car);
+  };
+  // 새 게임 / 이어하기 / 월드 이동 시 정리
+  for (const k of ['startNew', 'continueGame']) {
+    const f = GP[k];
+    GP[k] = function () { if (this.danger) this.danger.clear(); const r = f.apply(this, arguments); if (this.life.s && this.life.s.hp == null) this.life.s.hp = 100; return r; };
+  }
+
+  // 부상: 걷는 속도
+  const _sm = LP.speedMul;
+  LP.speedMul = function () { return _sm.call(this) * (this.g.danger ? this.g.danger.speedMul() : 1); };
+  const _nd = LP.onNewDay;
+  LP.onNewDay = function (d) { const r = _nd.apply(this, arguments); if (this.g.danger) this.g.danger.onNewDay(d); return r; };
+
+  // 경찰서 민원실: 자수
+  const S = LP.services = LP.services || {};
+  const _pol = S.police;
+  S.police = function (p) {
+    const D2 = this.g.danger;
+    if (D2 && (D2.wanted || D2.crime)) {
+      const fine = D2.crime ? 1500000 : ([0, 2000000, 7000000, 15000000][D2.wanted] || 2000000);
+      this.g.ui.confirm('🙇 자수하기', `수배 중이에요. 자수하면 벌금 ${HC.won(fine)}을 내고 수배가 풀려요. 자수할까요?`, () => D2.surrender(), () => _pol && _pol.call(this, p), ['자수하기', '그냥 민원실']);
+      return;
+    }
+    return _pol && _pol.call(this, p);
+  };
+  // 경찰 출동 기지: 군부대
+  S.military = function (p) { return HC.militaryMenu ? HC.militaryMenu.call(this, p) : this.g.ui.toast('🪖 하루 육군 부대'); };
+
+  // 군부대 행정반
+  HC.militaryMenu = function (p) {
+    const life = this, g = this.g, ui = g.ui, s = this.s;
+    const items = (HC.DATA && HC.DATA.items) || {};
+    ui.open({
+      id: 'military', title: '🪖 제7사단 행정반', sub: `HP ${Math.round(s.hp || 0)} · 체력 ${Math.round(s.energy)} · 현금 ${HC.won(s.money)}`,
+      render(b) {
+        const mk = (t, fn, dis) => { const x = HC.el('button', 'btn big', t); x.disabled = !!dis; x.onclick = fn; b.appendChild(x); };
+        const ammo = items.ammo_556 ? 'ammo_556' : null;
+        mk(`📦 5.56mm 탄약 30발 보급 — ${HC.won(30000)}`, () => { if (!life.pay(30000, '탄약 보급')) return; life.addBag(ammo, 30); ui.toast('📦 5.56mm 탄약 30발을 받았어요'); }, !ammo);
+        mk(`📦 5.56mm 탄약 180발 보급 — ${HC.won(150000)}`, () => { if (!life.pay(150000, '탄약 보급')) return; life.addBag(ammo, 180); ui.toast('📦 5.56mm 탄약 180발을 받았어요'); }, !ammo);
+        mk(`🎯 사격 훈련 1시간 — ${HC.won(20000)}`, () => {
+          if (!life.pay(20000, '사격 훈련')) return;
+          ui.closeAll();
+          ui.fade(() => { g.clock.advance(60, (d) => life.onNewDay(d)); life.addSkill('shooting', 1.5); s.mood = Math.min(100, s.mood + 4); s.energy = Math.max(0, s.energy - 8); if (HC.sound) HC.sound.play('success'); ui.toast(`🎯 사격 훈련 완료! 사격 스킬 ${s.skills.shooting}`, 4); }, '🎯 사격장에서 훈련 중…');
+        });
+        mk('🏃 체력 단련 (연병장 구보) 1시간 — 무료', () => {
+          ui.closeAll();
+          ui.fade(() => { g.clock.advance(60, (d) => life.onNewDay(d)); life.addSkill('fitness', 1); s.energy = Math.max(0, s.energy - 18); s.thirst = Math.max(0, s.thirst - 15); s.hp = Math.min(100, (s.hp || 0) + 10); ui.toast('🏃 구보 완료! 체력 스킬이 올랐어요', 4); }, '🏃 연병장을 달리는 중…');
+        });
+        b.insertAdjacentHTML('beforeend', '<p class="hint">부대 알바(조교·취사·경비)는 오른쪽 💼 데스크에서 지원할 수 있어요.</p>');
+      }
+    });
+  };
+
+  // 주유소: 차 견인 · 수리
+  HC.repairMenu = function (life) {
+    const g = life.g, ui = g.ui, s = life.s;
+    const list = s.cars.filter((c) => (c.damage || 0) >= 1);
+    ui.open({
+      id: 'repair', title: '🔧 정비 · 견인', sub: '손상도에 따라 수리비가 달라요. 멀리 있는 차는 견인비가 붙어요.',
+      render(b) {
+        if (!list.length) { b.innerHTML = '<p class="hint">수리할 차가 없어요. 모두 멀쩡해요 👍</p>'; return; }
+        for (const c of list) {
+          const m = life.carMeshes.get(c.uid);
+          const far = !m || !m.parent || Math.hypot(m.position.x - g.pos.x, m.position.z - g.pos.z) > 25;
+          const cost = Math.round(((c.damage || 0) * 9000 + (far ? 120000 : 0)) / 1000) * 1000;
+          const row = HC.el('div', 'row', `<span>🚗 ${c.name} · 차 HP ${Math.round(100 - (c.damage || 0))}%${(c.damage || 0) >= 100 ? ' (고장)' : ''}</span><span class="dim">${far ? '견인 + ' : ''}수리 ${HC.won(cost)}</span>`);
+          const go = HC.el('button', 'btn small primary', '맡기기');
+          go.onclick = () => {
+            if (!life.pay(cost, '차 수리')) return;
+            c.damage = 0;
+            if (far && m) {
+              // 주유소 옆으로 견인
+              const gx = g.pos.x + 4, gz = g.pos.z + 4;
+              m.position.set(gx, m.position.y, gz);
+              if (c.at) { c.at.x = gx; c.at.z = gz; c.at.world = g.worldId; }
+            }
+            ui.closeAll(); g.clock.advance(60, (d) => life.onNewDay(d));
+            ui.toast(`🔧 ${c.name} 수리 완료! (1시간)${far ? ' · 주유소 옆으로 견인했어요' : ''}`, 5);
+          };
+          row.appendChild(go); b.appendChild(row);
+        }
+      }
+    });
+  };
+})(window.HC);

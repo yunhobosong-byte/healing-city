@@ -232,6 +232,17 @@
     c.pt('police', '👮 민원실 (분실물·신고·운전면허)', 0, Dp / 2 - 3, {}, 1.8);
     c.jobDesk(W / 2 - 1, 0, 'police');
   } };
+  T.military = { w: 18, d: 14, name: '군부대 본부', wall: 0xe7e5d8, build: (c) => {
+    const { W, D: Dp } = c;
+    const MIL = { top: 0x4b5320, topStyle: 'shirt', bottom: 0x4b5320, hat: 0x3f4f2a, hatStyle: 'cap' };
+    c.counter(0, Dp / 2 - 4, 6, 0, 0x4b5320);
+    c.clerk(-1.2, Dp / 2 - 4.8, 0, Object.assign(HC.randomLook(c.rng), MIL)); c.clerk(1.4, Dp / 2 - 4.8, 0, Object.assign(HC.randomLook(c.rng), MIL));
+    c.sign('행정반 · 보급 · 사격 훈련', 0, 2.6, Dp / 2 - 3.6, 4.4, 0.5, Math.PI, '#3f4f2a');
+    for (let i = 0; i < 6; i++) c.box(-W / 2 + 0.5, 0, -Dp / 2 + 2 + i * 1.1, 0.6, 2, 1, 0x556b2f);
+    for (let i = 0; i < 3; i++) c.table(W / 2 - 3, -Dp / 2 + 2.5 + i * 3, 1.6, 0.8, 0x6b7280, [[0, -0.7]]);
+    c.pt('military', '🪖 행정반 (탄약 보급 · 사격 훈련 · 체력 단련)', 0, Dp / 2 - 3, {}, 1.8);
+    c.jobDesk(W / 2 - 1, Dp / 2 - 3, 'military');
+  } };
   T.adopt = { w: 18, d: 14, name: '동물 입양센터', wall: 0xfff7ed, build: (c) => {
     const { W, D: Dp } = c;
     const P = D().pets || {};

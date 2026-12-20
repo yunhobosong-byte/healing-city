@@ -426,6 +426,7 @@
               if (t.pet) { for (const pet of s.pets) pet.happy = Math.min(100, (pet.happy || 50) + (t.heal || 10)); ui.toast(`🐾 ${t.name} 완료 · 반려동물이 건강해졌어요`); return; }
               s.health = Math.min(100, s.health + (t.heal || 0)); s.mood = Math.min(100, s.mood + (t.mood || 2));
               if (t.immune) s.immune = Object.assign(s.immune || {}, t.immune);
+              if (HC.danger) HC.danger.treat(t);
               ui.toast(`🩺 ${t.name} 완료 · ${t.reveal ? `검진 결과: 건강 ${Math.round(s.health)}점, 체력 스킬 ${Math.round(s.skills.fitness || 0)}` : '몸이 한결 나아졌어요'}`, 5);
             }, '🏥 진료 중…');
           };

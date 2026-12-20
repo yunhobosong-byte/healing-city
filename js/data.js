@@ -1022,6 +1022,12 @@ HC.DATA = (function () {
     ['fr_wine_local', '사부아 화이트와인', '🍾', 28000, 1.3, [0, 5, -3, 14, -3], '알프스 지방 화이트와인.', null, { country: 'france', adult: true, fx: { gift: 25 } }],
   ]);
 
+  // ---------------- 총기 (가게에서 팔지 않음 — 새 게임 시작 때 가방에 있음, js/gun.js) ----------------
+  addItems('gear', 'weapon', [], null, [
+    ['m4a1', 'M4A1 소총', '🔫', 0, 3.0, null, '5.56mm 카빈 소총. 1 키로 꺼내기/넣기 · 좌클릭 사격 · 우클릭 조준 · R 재장전.', [], { gun: 'm4a1' }],
+    ['ammo_556', '5.56mm 탄약', '🟡', 0, 0.012, null, 'M4A1 탄약 (낱발). R 로 재장전할 때 가방에서 꺼내 써요.', [], { ammo: '5.56mm' }],
+  ]);
+
   // =================================================================
   // 레시피 — tool: stove(가스레인지) / oven / micro(전자레인지) / none. time = 게임 분.
   // =================================================================
@@ -1641,6 +1647,11 @@ HC.DATA = (function () {
     ['pt_motors_wash', '자동차 전시장 세차', 'motors', MIN, [9, 15], 'clean', 'uni_staff_navy', '전시차를 반짝반짝.'],
     ['pt_realty', '부동산 사무 보조', 'realty', MIN, [10, 18], 'typing', null, '매물 정리와 전단지 제작.'],
     ['pt_stationery', '문구점 계산원', 'stationery', MIN, [13, 20], 'cashier', null, '학생들 하교 시간엔 바빠요.'],
+    ['pt_police_desk', '경찰서 민원 보조', 'police', MIN + 500, [9, 18], 'reception', null, '분실물 접수와 민원 안내를 도와요.'],
+    ['pt_police_patrol', '자율방범대 야간 순찰', 'police', MIN + 1500, [19, 23], 'guide', null, '경찰관과 함께 동네 골목을 순찰해요.'],
+    ['pt_army_trainer', '예비군 훈련 조교', 'military', MIN + 3000, [8, 17], 'guide', null, '예비군 훈련장에서 사격·안전 교육을 도와요.', { skill: { fitness: 10 } }],
+    ['pt_army_cook', '부대 취사 보조', 'military', MIN + 1000, [5, 12], 'cook', null, '장병들 아침·점심 식사를 준비해요.'],
+    ['pt_army_guard', '부대 시설 경비', 'military', MIN + 2000, [22, 4], 'guide', null, '밤새 부대 정문과 담장을 지켜요. 야간 수당 포함.'],
   ].forEach((r) => {
     const o = { name: r[1], kind: 'parttime', place: r[2], wage: r[3], hours: r[4], game: r[5], desc: r[7], days: r[9] && r[9].days || ALLD };
     if (r[6]) o.uniform = r[6];

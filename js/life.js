@@ -4,7 +4,6 @@
 // =====================================================================
 (function (HC) {
   'use strict';
-  const SAVE_KEY = 'haru-city-save-v1';
   const D = () => HC.DATA || {};
   const el = HC.el;
 
@@ -26,7 +25,7 @@
 
   HC.Life = class {
     constructor(game) { this.g = game; this.s = null; this.carMeshes = new Map(); }
-    static readSave() { try { const t = localStorage.getItem(SAVE_KEY); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+    static readSave(slot) { return HC.store.read(slot || HC.store.slot || 1); }
     static pointLabel(p, g) {
       if (p.label) return p.label;
       if (p.kind === 'icefish' && !(g.world && g.world.frozen)) return '얼음이 얼면(겨울) 얼음낚시를 할 수 있어요';
@@ -43,7 +42,9 @@
         money: 50000000,
         bank: { savings: 0, deposits: [], installs: [], loan: 0, loanRate: 0, history: [] },
         stocks: {}, market: null, econ: null,
-        bag: [{ id: this._firstItem(['water_500', 'water']), n: 2 }, { id: this._firstItem(['tri_kimbap_tuna', 'kimbap']), n: 1 }].filter((x) => x.id),
+        bag: [{ id: this._firstItem(['water_500', 'water']), n: 2 }, { id: this._firstItem(['tri_kimbap_tuna', 'kimbap']), n: 1 },
+          { id: (d.items || {}).m4a1 ? 'm4a1' : null, n: 1 }, { id: (d.items || {}).ammo_556 ? 'ammo_556' : null, n: 180 }].filter((x) => x.id), // 소총 + 탄약 (js/gun.js)
+        gunMag: 30,
         bagCap: 12, fridge: [], storage: [], portions: {},
         // 내부 id 는 'start_oneroom' 유지 (interiors · phone · services2 가 참조), 이름·월세·보증금은 data.homes.home_start
         homes: [{ id: 'start_oneroom', dataId: 'home_start', kind: H.kind || 'oneroom', name: H.name, rent: H.rentMonthly || 0, deposit: H.deposit || 0, owned: false, point: null }],
@@ -121,8 +122,12 @@
       s.pos = { x: p.x, y: p.y, z: p.z, rotY: g.yaw + Math.PI };
       s.dateStr = g.clock.dateStr();
       s.lastSaveReal = Date.now();
+      s.walking = g.pets.map((p) => p.uid); // 산책 중인 반려동물
       for (const c of s.cars) { const m = this.carMeshes.get(c.uid); if (m && (!g.vehicle || g.vehicle.mesh !== m)) c.at = { world: c.at ? c.at.world : g.worldId, x: m.position.x, z: m.position.z, rotY: m.rotation.y }; if (g.vehicle && g.vehicle.mesh === m) c.at = { world: g.worldId, x: m.position.x, z: m.position.z, rotY: m.rotation.y }; }
-      try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); return true; } catch (e) { this.g.ui.toast('저장 실패: ' + e.message); return false; }
+      if (!HC.store.slot) HC.store.slot = HC.store.firstEmpty() || 1;
+      const err = HC.store.write(HC.store.slot, s);
+      if (err) { this.g.ui.toast('저장 실패: ' + err); return false; }
+      return true;
     }
 
     // ---------------- 돈 ----------------
@@ -228,6 +233,12 @@
               const u = el('button', 'btn small primary', d.use.hunger ? '먹기' : d.use.thirst ? '마시기' : '쓰기');
               u.onclick = () => { if (this.takeBag(x.id)) { this.useItem(x.id); ui.toast(`${d.emoji || ''} ${d.name} ${d.use.hunger ? '먹었어요' : d.use.thirst ? '마셨어요' : '사용했어요'}`); p.refresh(); } };
               row.appendChild(u);
+            }
+            if (d.gun && HC.Gun) { // 소총 꺼내기/넣기 (js/gun.js)
+              const gun = HC.Gun.of(this.g);
+              const q = el('button', 'btn small primary', gun.equipped ? '넣기' : '꺼내기');
+              q.onclick = () => { ui.closeAll(); gun.toggle(); };
+              row.appendChild(q);
             }
             if (d.learn) {
               const r = el('button', 'btn small primary', '1시간 읽기');
@@ -598,6 +609,22 @@
       g.leash = true;
       g.ui.toast(`🐾 ${take.map((p) => p.name).join(', ')}${HC.josa(take[take.length - 1].name, '과', '와')} 산책 준비 완료! (L: 집에 두기)`, 4);
     }
+    // 이어하기: 저장할 때 산책 중이던 반려동물을 다시 옆에 데려옴
+    restoreWalk() {
+      const g = this.g, s = this.s, ids = s.walking || [];
+      if (!ids.length || g.pets.length) return;
+      const P = D().pets || {};
+      for (const uid of ids) {
+        const pet = s.pets.find((x) => x.uid === uid);
+        if (!pet) continue;
+        const mesh = HC.petMesh(P[pet.id]);
+        (g.interior ? g.interior.scene : g.scene).add(mesh);
+        const pos = g.pos.clone().add(new THREE.Vector3(Math.random() - 0.5, 0, 1));
+        mesh.position.copy(pos);
+        g.pets.push({ uid: pet.uid, pet, mesh, pos });
+      }
+      if (g.pets.length) { g.leash = true; if (g.interior && g.interior.refreshPets) g.interior.refreshPets(true); }
+    }
     _petsTo(pos) { for (const p of this.g.pets) p.pos.set(pos.x + (Math.random() - 0.5) * 1.5, pos.y, pos.z + (Math.random() - 0.5) * 1.5); }
     updatePets(dt) {
       const g = this.g;
@@ -694,6 +721,7 @@
           mk(car ? `${car.ev ? '⚡ 충전' : '⛽ 주유'} — ${car.name}` : '⛽ 주유 (주유기 옆에 차를 세워 주세요)', () => this._refuel(car), !car);
           const wash = (D().gas || {}).carWash || { auto: 7000 };
           mk(`🚿 자동 세차 ${HC.won(wash.auto)}`, () => { if (!this.pay(wash.auto, '세차')) return; ui.closeAll(); this.g.clock.advance(10); this.s.mood = Math.min(100, this.s.mood + 3); ui.toast('🚗 차가 반짝반짝해졌어요!'); }, !car);
+          mk('🔧 정비 · 견인 (차 수리)', () => { ui.closeAll(); HC.repairMenu(this); });
           mk('🏪 주유소 매점', () => { ui.closeAll(); this.openShop('gas', '🏪 주유소 매점'); });
           if (this.services.job) mk('💼 주유소 알바', () => { ui.closeAll(); this.services.job.call(this, { data: { place: 'gas' } }); });
         }

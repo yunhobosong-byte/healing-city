@@ -89,7 +89,7 @@
         if (id === 'korea') w = HC.buildCity ? HC.buildCity(this.scene) : testWorld(this.scene);
         else w = HC.buildAbroad ? HC.buildAbroad(this.scene, id) : testWorld(this.scene);
         w._buildMs = performance.now() - t0;
-        w._traffic = new HC.Traffic(w, this.scene, id === 'korea' ? 70 : 20);
+        w._traffic = new HC.Traffic(w, this.scene, id === 'korea' ? 240 : 40);
         w._crowd = new HC.Crowd(w, this.scene, id === 'korea' ? 130 : 40);
         this._worlds[id] = w;
       } else {
@@ -155,6 +155,7 @@
       else this.placeAt(this.world.spawn);
       this.ui.hud(true);
       this.input.lock();
+      this.life.save(); // 고른 저장 칸을 바로 차지
       this.ui.toast(`${name}님, 하루 시티에 오신 걸 환영해요! 통장에 ${HC.wonShort(this.life.s.money)}이 있고, 집 앞에 중고차가 있어요 (가까이 가서 F).`, 7);
     }
     continueGame(save) {
@@ -171,6 +172,7 @@
         if (p) this.enterInterior(p); else this.placeAt(this.world.spawn);
       } else if (s.pos) this.placeAt({ x: s.pos.x, y: s.pos.y, z: s.pos.z, rotY: s.pos.rotY });
       else this.placeAt(this.world.spawn);
+      this.life.restoreWalk();
       this.ui.hud(true);
       this.input.lock();
       this.ui.toast(`다시 오셨네요, ${s.name}님!`, 4);
@@ -278,6 +280,62 @@
     }
 
     // 다른 차(도로의 차 · 주차된 차 · 내 다른 차)와 겹치는지: 차 기준 좌표로 바꿔 사각형 검사
+    // 차 모서리 6점이 벽/차/물에 몇 개 걸리는지 (+ 차에 파고든 깊이 합)
+    _carHits(m, x, z, rot, q, first) {
+      const W = this.world, len = (m.userData.len || 4.4) / 2, wid = 0.9;
+      const fx = Math.sin(rot), fz = Math.cos(rot), rx = Math.cos(rot), rz = -Math.sin(rot);
+      const out = { n: 0, depth: 0, what: null, car: null };
+      for (const [sx, sz] of [[0, len], [wid, len * 0.9], [-wid, len * 0.9], [0, -len], [wid, -len * 0.9], [-wid, -len * 0.9]]) {
+        const px = x + rx * sx + fx * sz, pz = z + rz * sx + fz * sz;
+        let hit = false;
+        for (const c of W.colliders.query(px - 0.05, px + 0.05, pz - 0.05, pz + 0.05, q)) {
+          if (c.tag === 'walk' || c.tag === 'trigger' || c.tag === 'ice') continue;
+          if (c.y1 > m.position.y + 0.5 && c.y0 < m.position.y + 1.5 && px > c.x0 && px < c.x1 && pz > c.z0 && pz < c.z1) {
+            hit = true; out.what = out.what || 'wall';
+            out.depth += Math.min(px - c.x0, c.x1 - px, pz - c.z0, c.z1 - pz);
+            break;
+          }
+        }
+        if (!hit) {
+          const oc = this._carAt(px, pz, m);
+          if (oc) { hit = true; if (!out.what) { out.what = 'car'; out.car = oc; } const om = oc.mesh; out.depth += Math.max(0, 3 - Math.hypot(px - om.position.x, pz - om.position.z)); }
+        }
+        if (!hit && W.waterAt && W.waterAt(px, pz) != null && (W.groundAt(px, pz) < -0.5) && !this._onDeck(px, pz)) { hit = true; out.what = out.what || 'water'; }
+        if (hit) { out.n++; if (first) return out; }
+      }
+      return out;
+    }
+    // 내 차가 다른 차와 겹쳐 있으면 (상대 차가 밀고 들어왔거나 돌다가 낀 경우) 가장 짧은 방향으로 밀어냄
+    _unstickCar(m) {
+      const mine = { x: m.position.x, z: m.position.z, r: m.rotation.y, hl: (m.userData.len || 4.4) / 2, hw: 1.0 };
+      const others = [];
+      if (this.traffic) {
+        for (const c of this.traffic.cars) if (c.mesh.visible) others.push([c.mesh, c.len]);
+        for (const c of this.traffic.parked || []) if (c.placed) others.push([c.mesh, c.mesh.userData.len]);
+      }
+      for (const om of this.life.carMeshes.values()) if (om !== m && om.parent) others.push([om, om.userData.len]);
+      for (const [om, ol] of others) {
+        const dx0 = mine.x - om.position.x, dz0 = mine.z - om.position.z;
+        if (dx0 * dx0 + dz0 * dz0 > 64) continue;
+        const b = { r: om.rotation.y, hl: (ol || 4.4) / 2, hw: 1.0 };
+        let best = Infinity, ax = 0, az = 0;
+        for (const r of [mine.r, b.r]) {
+          for (const [ux, uz] of [[Math.sin(r), Math.cos(r)], [Math.cos(r), -Math.sin(r)]]) {
+            const pa = mine.hl * Math.abs(ux * Math.sin(mine.r) + uz * Math.cos(mine.r)) + mine.hw * Math.abs(ux * Math.cos(mine.r) - uz * Math.sin(mine.r));
+            const pb = b.hl * Math.abs(ux * Math.sin(b.r) + uz * Math.cos(b.r)) + b.hw * Math.abs(ux * Math.cos(b.r) - uz * Math.sin(b.r));
+            const d = dx0 * ux + dz0 * uz, ov = pa + pb - Math.abs(d);
+            if (ov <= 0) { best = -1; break; }
+            if (ov < best) { best = ov; ax = ux * Math.sign(d || 1); az = uz * Math.sign(d || 1); }
+          }
+          if (best < 0) break;
+        }
+        if (best > 0 && best < 4) {
+          const step = Math.min(best + 0.03, 0.6); // 한 프레임에 너무 튀지 않게
+          mine.x += ax * step; mine.z += az * step;
+        }
+      }
+      m.position.x = mine.x; m.position.z = mine.z;
+    }
     _carAt(px, pz, self) {
       const test = (mesh, len) => {
         if (!mesh || mesh === self || !mesh.visible || !mesh.parent) return false;
@@ -318,6 +376,7 @@
       const vmax = car ? car.vmax : 9, acc = car ? car.acc : 3;
       let thr = (I.down('KeyW') || I.down('ArrowUp') ? 1 : 0) - (I.down('KeyS') || I.down('ArrowDown') ? 1 : 0);
       if (car && car.fuel <= 0 && thr > 0) { thr = 0; if (!this._noFuelT || performance.now() - this._noFuelT > 4000) { this._noFuelT = performance.now(); this.ui.toast('기름이 없어요! 주유소에서 넣으세요', 3); } }
+      if (car && (car.damage || 0) >= 100) { thr = Math.min(thr, 0); if (!this._brokeT || performance.now() - this._brokeT > 5000) { this._brokeT = performance.now(); this.ui.toast('🔧 차가 고장났어요! F로 내려서 주유소 "견인·수리"를 맡기세요', 4); } }
       if (thr > 0) v.speed += acc * dt * (v.speed < 0 ? 3 : 1);
       else if (thr < 0) v.speed -= (v.speed > 0 ? 14 : acc * 0.6) * dt;
       else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 2.5 * dt);
@@ -326,6 +385,7 @@
       const st = (I.down('KeyA') || I.down('ArrowLeft') ? 1 : 0) - (I.down('KeyD') || I.down('ArrowRight') ? 1 : 0);
       v.steer += (st * 0.55 - v.steer) * Math.min(1, dt * 6);
       const turn = v.steer * v.speed / (v.kind === 'boat' ? 6 : 4.5);
+      const rot0 = m.rotation.y;
       m.rotation.y += turn * dt;
       const fx = Math.sin(m.rotation.y), fz = Math.cos(m.rotation.y);
       const nx = m.position.x + fx * v.speed * dt, nz = m.position.z + fz * v.speed * dt;
@@ -336,21 +396,18 @@
         if (wy == null || W.frozen && W.river && this._inRiver(nx, nz)) ok = false;
         else m.position.y = wy + Math.sin(performance.now() * 0.002) * 0.05;
       } else {
-        // 차 충돌: 앞·뒤·모서리 점 검사
-        const len = (m.userData.len || 4.4) / 2, wid = 0.9;
-        const pts = [[0, len], [wid, len * 0.9], [-wid, len * 0.9], [0, -len], [wid, -len * 0.9], [-wid, -len * 0.9]];
+        // 차 충돌: 앞·뒤·모서리 점 검사. 이미 끼어 있는 상태(지금 자리도 막힘)면
+        // 덜 막히는 쪽으로는 움직일 수 있게 해서 영영 갇히지 않게 함
         const q = [];
-        for (const [sx, sz] of pts) {
-          const px = nx + Math.cos(m.rotation.y) * sx + fx * sz, pz = nz - Math.sin(m.rotation.y) * sx + fz * sz;
-          for (const c of W.colliders.query(px - 0.05, px + 0.05, pz - 0.05, pz + 0.05, q)) {
-            if (c.tag === 'walk' || c.tag === 'trigger' || c.tag === 'ice') continue;
-            if (c.y1 > m.position.y + 0.5 && c.y0 < m.position.y + 1.5 && px > c.x0 && px < c.x1 && pz > c.z0 && pz < c.z1) { ok = false; break; }
-          }
-          if (!ok) { v.hitWhat = 'wall'; break; }
-          const oc = this._carAt(px, pz, m);
-          if (oc) { ok = false; v.hitWhat = 'car'; v.hitCar = oc; break; }
-          if (W.waterAt && W.waterAt(px, pz) != null && (W.groundAt(px, pz) < -0.5) && !this._onDeck(px, pz)) { ok = false; break; }
+        // 다른 차와 겹쳐 있으면 먼저 밀어내기 (끼임 방지)
+        this._unstickCar(m);
+        const hitNew = this._carHits(m, nx, nz, m.rotation.y, q, true);
+        if (hitNew.n) {
+          const hitCur = this._carHits(m, m.position.x, m.position.z, rot0, q, false);
+          if (hitCur.n && hitNew.n <= hitCur.n && hitNew.depth <= hitCur.depth + 1e-3) { /* 빠져나가는 중: 허용 */ }
+          else { ok = false; v.hitWhat = hitNew.what; v.hitCar = hitNew.car; }
         }
+        if (!ok) m.rotation.y = rot0; // 막혔을 때 돌던 것도 취소 → 모서리가 벽·차 안으로 파고들지 않음
         if (ok) {
           let gy = W.groundAt ? W.groundAt(nx, nz) : 0;
           const under = W.colliders.query(nx - 0.3, nx + 0.3, nz - 0.3, nz + 0.3, q);
@@ -574,6 +631,7 @@
         if (HC.sound) HC.sound.update(dt, this);
       }
       if (this.viewing) this.updateViewing(dt); else this.updateCamera(dt);
+      if (HC.Gun) HC.Gun.of(this).update(dt); // M4A1 (js/gun.js): 1 꺼내기 · 좌클릭 사격 · 우클릭 조준 · R 재장전
       const outdoor = !this.interior;
       const focus = this.vehicle ? this.vehicle.mesh.position : this.pos;
       this.sky.update(dt, this.clock, focus, outdoor);
@@ -584,7 +642,9 @@
         if (this.vehicle && this.vehicle.kind !== 'boat') { const vm = this.vehicle.mesh, L = (vm.userData.len || 4.4) / 2; for (const k of [-1, 1]) blockers.push({ x: vm.position.x + Math.sin(vm.rotation.y) * L * k, z: vm.position.z + Math.cos(vm.rotation.y) * L * k }); }
         if (this.life._bus && this.life._bus.mesh) blockers.push({ x: this.life._bus.mesh.position.x, z: this.life._bus.mesh.position.z });
         if (this.crowd) for (const p of this.crowd.people) if (p.x != null && Math.abs(p.x - focus.x) < 80 && Math.abs(p.z - focus.z) < 80) blockers.push(p);
-        if (this.traffic) { for (const c of this.traffic.cars) if (c.x != null) blockers.push({ x: c.x, z: c.z }); this.traffic.update(dt, focus, blockers); }
+        for (const m of this.life.carMeshes.values()) if (m.parent && (!this.vehicle || this.vehicle.mesh !== m) && Math.abs(m.position.x - focus.x) < 120 && Math.abs(m.position.z - focus.z) < 120) { const L = (m.userData.len || 4.4) / 2; for (const k of [-1, 0, 1]) blockers.push({ x: m.position.x + Math.sin(m.rotation.y) * L * k, z: m.position.z + Math.cos(m.rotation.y) * L * k }); } // 길에 세워 둔 내 차
+        if (this.danger) this.danger.blockers(blockers);
+        if (this.traffic) this.traffic.update(dt, focus, blockers);
         if (this.crowd) this.crowd.update(dt, focus, true);
         if (this.world.update) this.world.update(dt, this.clock.minute);
         this._updateLamps(focus);

@@ -419,6 +419,7 @@ window.HC = window.HC || {};
       lampHead: stdMat({ color: 0xfff3d6, emissive: new T.Color(0xffe2a8), emissiveIntensity: 0, roughness: 0.3 }),
       sigRed: stdMat({ color: 0x5a1a1a, emissive: new T.Color(0xff2a1a), emissiveIntensity: 0.6 }),
       sigGreen: stdMat({ color: 0x163a1e, emissive: new T.Color(0x22ff77), emissiveIntensity: 0.6 }),
+      sigOff: stdMat({ color: 0x1c1f24, roughness: 0.4 }),
       redLight: stdMat({ color: 0xff3020, emissive: new T.Color(0xff2010), emissiveIntensity: 0 }),
       vend: stdMat({ color: 0xffffff, emissive: new T.Color(0xffffff), emissiveIntensity: 0, roughness: 0.4 })
     };
@@ -591,9 +592,13 @@ window.HC = window.HC || {};
     }
     // 교차로 + 횡단보도 + 정지선 + 신호등
     const sigPole = mergeParts([[new T.CylinderGeometry(0.12, 0.15, 6.2, 8), 0, 3.1, 0]]);
+    // 신호등 불빛: 세로 도로(V) / 가로 도로(H) 별로 빨강·노랑·초록 위치를 모아 두었다가 InstancedMesh 로 켜고 끔
+    const sigLamps = { V: { r: [], y: [], g: [] }, H: { r: [], y: [], g: [] } };
+    const sigNodes = new Map();
     for (const n of nodes.values()) {
       if (n.vw > 0 && n.hw > 0) B.add(quadGeo(n.vw / 8, n.hw / 8), M.asph, n.x, 0.03, n.z, 0, n.vw, 1, n.hw, NOSH);
       if (n.deg < 3) continue;
+      sigNodes.set(Math.round(n.x) + ',' + Math.round(n.z), { x: n.x, z: n.z, hw: n.hw, vw: n.vw });
       for (const e of n.e) {
         const o = e.a === n ? e.b : e.a;
         const dx = Math.sign(o.x - n.x), dz = Math.sign(o.z - n.z);
@@ -606,7 +611,7 @@ window.HC = window.HC || {};
         // 정지선 (우측통행: 다가오는 차의 오른쪽 = (dz,-dx))
         const sx = dz, sz = -dx, sd = c0 + 2.6;
         D.add(quadGeo(1, 1), M.paint, n.x + dx * sd + sx * w / 4, 0.04, n.z + dz * sd + sz * w / 4, rot, w / 2 - 0.6, 1, 0.45, NOSH);
-        walks.push({ x0: cx + px * (w / 2 + 2.5), z0: cz + pz * (w / 2 + 2.5), x1: cx - px * (w / 2 + 2.5), z1: cz - pz * (w / 2 + 2.5) });
+        walks.push({ x0: cx + px * (w / 2 + 2.5), z0: cz + pz * (w / 2 + 2.5), x1: cx - px * (w / 2 + 2.5), z1: cz - pz * (w / 2 + 2.5), cross: e.v ? 'V' : 'H' }); // 횡단보도: 이 도로 차들이 빨간불일 때만 건넘
         // 신호등: 다가오는 차 오른쪽 모퉁이, 팔이 차도 위로
         const bx = n.x + dx * (half + 1.0) + sx * (w / 2 + 0.8), bz = n.z + dz * (half + 1.0) + sz * (w / 2 + 0.8);
         if (e.bridge && Math.abs(bx - RC) < 80) continue;
@@ -616,8 +621,12 @@ window.HC = window.HC || {};
         D.add(HC.geo.box, M.darkMetal, bx - sx * armL / 2, SLAB + 5.9, bz - sz * armL / 2, armRot, 0.12, 0.12, armL);
         const hx = bx - sx * (armL - 0.6), hz = bz - sz * (armL - 0.6), faceRot = Math.atan2(dx, dz);
         D.add(HC.geo.box, M.signBoard, hx, SLAB + 5.55, hz, faceRot, 1.25, 0.42, 0.3);
-        D.add(HC.geo.sphere, M.sigRed, hx + dx * 0.16 - sx * 0.4, SLAB + 5.55, hz + dz * 0.16 - sz * 0.4, 0, 0.26, 0.26, 0.12);
-        D.add(HC.geo.sphere, M.sigGreen, hx + dx * 0.16 + sx * 0.4, SLAB + 5.55, hz + dz * 0.16 + sz * 0.4, 0, 0.26, 0.26, 0.12);
+        const LG = sigLamps[e.v ? 'V' : 'H'];
+        [['r', -0.4], ['y', 0], ['g', 0.4]].forEach(([k, o]) => {
+          const lx = hx + dx * 0.16 + sx * o, lz = hz + dz * 0.16 + sz * o;
+          D.add(HC.geo.sphere, M.sigOff, lx, SLAB + 5.55, lz, 0, 0.26, 0.26, 0.12);
+          LG[k].push([lx + dx * 0.02, SLAB + 5.55, lz + dz * 0.02]);
+        });
         // 도로 이름 표지판 (교차하는 길 이름)
         const cross = n.e.find((f) => f.v !== e.v);
         if (cross) sign(cross.name, { bg: '#1f6f4a', fg: '#ffffff', border: '#ffffff' }, bx - sx * 1.6, SLAB + 6.4, bz - sz * 1.6, faceRot, 2.6, { off: 0.0, back: true });
@@ -641,7 +650,7 @@ window.HC = window.HC || {};
     }
     Object.assign(PLAN, {
       '3,0': 'park', '3,1': 'hospital', '1,7': 'school', '2,6': 'library', '3,5': 'civic', '3,6': 'park', '4,5': 'mart',
-      '3,8': 'motors', '2,7': 'fire', '0,6': 'adopt', '8,5': 'observatory', '7,3': 'cinema', '3,9': 'park', '8,6': 'casino', '5,8': 'park'
+      '0,0': 'military', '3,8': 'motors', '2,7': 'fire', '0,6': 'adopt', '8,5': 'observatory', '7,3': 'cinema', '3,9': 'park', '8,6': 'casino', '5,8': 'park'
     });
     const COMPANY = {
       '8,3': ['haneul_tech', '하늘테크', FA.glassBlue], '9,3': ['daon_bio', '다온바이오', FA.glassTeal], '8,4': ['blue_finance', '블루파이낸스', FA.glassDark],
@@ -1302,6 +1311,31 @@ window.HC = window.HC || {};
       clearSpots.push([p.x, p.z, 3], [(x0 + x1) / 2, I.z1 + 2, 18]); landmarks.push({ name: '하루소방서', x: p.x, z: p.z, prio: 3 });
       genericBlock(b, 'villa');
     }
+    // ---- 군부대 ----
+    function militaryBlock(b) {
+      const I = b.in, wallH = 2.6, gate = 12, MIL = { bg: '#3f4f2a', fg: '#f5f0d8', border: '#c9b458' };
+      const wall = (x0, z0, x1, z1) => { D.add(HC.geo.box, M.concrete, (x0 + x1) / 2, SLAB + wallH / 2, (z0 + z1) / 2, 0, Math.max(0.4, x1 - x0), wallH, Math.max(0.4, z1 - z0)); C.add(Math.min(x0, x1) - 0.2, Math.max(x0, x1) + 0.2, 0, wallH + 0.2, Math.min(z0, z1) - 0.2, Math.max(z0, z1) + 0.2); };
+      wall(I.x0, I.z0, I.x1, I.z0); wall(I.x0, I.z0, I.x0, I.z1); wall(I.x1, I.z0, I.x1, I.z1);
+      wall(I.x0, I.z1, b.cx - gate / 2, I.z1); wall(b.cx + gate / 2, I.z1, I.x1, I.z1);
+      // 정문 · 위병소
+      for (const k of [-1, 1]) D.add(HC.geo.box, M.darkMetal, b.cx + k * (gate / 2 + 0.4), SLAB + 1.8, I.z1, 0, 0.8, 3.6, 0.8);
+      sign('하루 육군 제7사단', MIL, b.cx, SLAB + 4.3, I.z1 + 0.4, 0, 12, { back: true });
+      building(b.cx + gate / 2 + 2, I.z1 - 6, b.cx + gate / 2 + 6, I.z1 - 1.5, SLAB + 3, FA.brick, { ground: SF.light, gh: 3 });
+      // 본부 건물
+      const hx0 = b.cx - 26, hx1 = b.cx + 26, hz0 = I.z0 + 8, hz1 = hz0 + 22;
+      const H = building(hx0, hz0, hx1, hz1, SLAB + 4.2 + 2 * 3.4, FA.brick, { ground: SF.light, gh: 4.2 });
+      const p = door('military', 'military_1', '하루 육군 제7사단 본부', b.cx, hz1, 0, {});
+      sign('제7사단 본부', MIL, b.cx, H - 2, hz1, 0, 14);
+      // 연병장 · 국기 게양대
+      B.add(quadGeo(6, 3), M.concrete, b.cx, SLAB + 0.02, (hz1 + I.z1) / 2 - 4, 0, 60, 1, 30, NOSH);
+      D.add(HC.geo.cyl, M.metal, b.cx - 20, SLAB + 6, hz1 + 6, 0, 0.12, 12, 0.12);
+      D.add(HC.geo.box, M.white, b.cx - 19.1, SLAB + 11.2, hz1 + 6, 0, 1.8, 1.2, 0.03);
+      // 막사 2동 · 군용 트럭 · 모래주머니
+      for (const k of [-1, 1]) building(b.cx + k * 36 - 7, hz1 + 4, b.cx + k * 36 + 7, hz1 + 30, SLAB + 3.2 + 3.2, FA.office, { ground: SF.light, gh: 3.2 });
+      for (let k = 0; k < 4; k++) carDecor(b.cx + 14 + k * 3.4, I.z1 - 14, PI, 0x4b5320, SLAB, true);
+      for (let k = 0; k < 6; k++) D.add(HC.geo.box, M.sand || M.concrete, b.cx - 6 + k * 0.9, SLAB + 0.35, I.z1 - 3, 0, 0.85, 0.7, 0.5);
+      clearSpots.push([p.x, p.z, 4], [b.cx, I.z1 + 2, 8]); landmarks.push({ name: '하루 육군 부대', x: p.x, z: p.z, prio: 3 });
+    }
     function adoptBlock(b) {
       const I = b.in, x0 = I.x0 + 10, x1 = x0 + 32, z1 = I.z1, z0 = z1 - 16;
       b.reserve.push({ x0: x0 - 3, x1: x1 + 12, z0: z0 - 28, z1 });
@@ -1442,6 +1476,7 @@ window.HC = window.HC || {};
         case 'mart': martBlock(b); break;
         case 'motors': motorsBlock(b); break;
         case 'fire': fireBlock(b); break;
+        case 'military': militaryBlock(b); break;
         case 'adopt': adoptBlock(b); break;
         case 'observatory': observatoryBlock(b); break;
         case 'cinema': cinemaBlock(b); break;
@@ -1956,9 +1991,41 @@ window.HC = window.HC || {};
     atlas.done();
     for (const m of night) { m.userData.nightMax = m.userData.nightMax || 1; }
     M.lampHead.userData.nightMax = 1.4; M.redLight.userData.nightMax = 1.5;
+    // 신호등 켜진 불빛 (축 × 색 = 6개 InstancedMesh, 매 프레임 보이기만 바꿈)
+    const sigOn = { V: {}, H: {} };
+    const sigCol = { r: 0xff2a1a, y: 0xffc21a, g: 0x22ff77 };
+    for (const ax of ['V', 'H']) for (const k of ['r', 'y', 'g']) {
+      const list = sigLamps[ax][k];
+      if (!list.length) continue;
+      const mat = new T.MeshBasicMaterial({ color: sigCol[k] });
+      const im = new T.InstancedMesh(HC.geo.sphere, mat, list.length);
+      const mm = new T.Matrix4(), q = new T.Quaternion(), sc = new T.Vector3(0.27, 0.27, 0.13);
+      list.forEach((pp, i) => { mm.compose(new T.Vector3(pp[0], pp[1], pp[2]), q, sc); im.setMatrixAt(i, mm); });
+      im.frustumCulled = false; im.visible = false;
+      group.add(im); sigOn[ax][k] = im;
+    }
+    // 32초 주기: 세로 초록 12 · 노랑 3 · 모두 빨강 1 · 가로 초록 12 · 노랑 3 · 모두 빨강 1
+    const SIG_T = 32;
+    const signals = {
+      t: 0, nodes: sigNodes,
+      state(axis, t) {
+        const u = ((t == null ? this.t : t) % SIG_T + SIG_T) % SIG_T, ph = axis === 'V' ? u : (u + 16) % SIG_T;
+        return ph < 12 ? 'g' : ph < 15 ? 'y' : 'r';
+      },
+      // 이 축 차들의 빨간불이 앞으로 몇 초 남았는지 (빨간불이 아니면 0)
+      redLeft(axis) {
+        const u = (this.t % SIG_T + SIG_T) % SIG_T, ph = axis === 'V' ? u : (u + 16) % SIG_T;
+        return ph >= 15 ? SIG_T - ph : 0;
+      },
+      update(dt) {
+        this.t += dt;
+        for (const ax of ['V', 'H']) { const st = this.state(ax); for (const k of ['r', 'y', 'g']) if (sigOn[ax][k]) sigOn[ax][k].visible = st === k; }
+      }
+    };
+    signals.update(0);
     let clock = 0;
     const world = {
-      id: 'korea', rideCurves, group, colliders: C, groundAt, waterAt,
+      id: 'korea', rideCurves, group, colliders: C, groundAt, waterAt, signals,
       bounds: Object.assign({}, BOUNDS),
       spawn: SPAWN || { x: 0, y: SLAB, z: 0, rotY: 0 },
       points, roads, walks,
@@ -1966,6 +2033,7 @@ window.HC = window.HC || {};
       seasonal, night, lamps,
       update(dt) {
         clock += Math.min(dt, 0.1);
+        signals.update(Math.min(dt, 0.1));
         for (const f of anim) f(dt, clock);
         M.riverWater.map.offset.set(0, (clock * 0.01) % 1);
       },

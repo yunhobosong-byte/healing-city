@@ -24,6 +24,8 @@
     return C;
   }
   const now = () => C.currentTime;
+  // 다른 모듈(사이렌·총성 등)용: 오디오 컨텍스트와 효과음 버스, 노이즈 버퍼
+  S.bus = () => { const c = ctx(); return c ? { ctx: c, sfx, amb, master, noise: noiseBuf } : null; };
 
   // ---- 기본 재료 ----
   function tone(f, t0, dur, type, vol, f2, out) {
