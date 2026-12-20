@@ -30,6 +30,41 @@
     let left = hr[0] < hr[1] ? hr[1] - h : (h >= hr[0] - 0.01 ? 24 - h + hr[1] : hr[1] - h);
     return Math.max(0, Math.min(4, Math.floor(left + 0.01)));
   };
+  // ---------- 공고 기간 · 근무지 ----------
+  // 공고는 일자리마다 정해진 주기로 열리고 닫힘 (예: 6일 모집 → 5일 마감 → 다시 모집)
+  const hashStr = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  P.jobPost = function (id) {
+    // 처음 시작할 땐 모든 공고가 열려 있고, 마감일은 일자리마다 다름
+    const h = hashStr(id), L = 9 + h % 5, O = 5 + (h >>> 4) % 4, off = (h >>> 9) % (O - 1);
+    const d = this.g.clock.day, k = Math.floor((d + off) / L), start = Math.max(0, k * L - off), end = k * L - off + O - 1;
+    if (d <= end) return { open: true, start, end, left: end - d };
+    return { open: false, start, end, next: start + L, nextEnd: start + L + O - 1 };
+  };
+  P.dayText = function (day) {
+    const c = Object.create(this.g.clock); c.day = day;
+    return `${c.month}월 ${c.dayOfMonth}일(${c.weekday})`;
+  };
+  P.jobPostHtml = function (id) {
+    const P2 = this.jobPost(id);
+    if (P2.open) return `<div class="post">📅 공고기간: <b>${this.dayText(P2.start)} ~ ${this.dayText(P2.end)} 23:59</b> · ${P2.left === 0 ? '<b class="warn">오늘 마감!</b>' : `마감까지 ${P2.left}일`}</div>`;
+    return `<div class="post closed">🔒 모집 마감 (지난 공고 ${this.dayText(P2.start)} ~ ${this.dayText(P2.end)} 마감) · 다음 공고: <b>${this.dayText(P2.next)} ~ ${this.dayText(P2.nextEnd)}</b></div>`;
+  };
+  // 이 일자리를 하는 실제 가게(문) 목록 — 가까운 순
+  P.workplacesOf = function (j) {
+    const W = this.g.world; if (!W || !W.points) return [];
+    const types = Array.isArray(j.place) ? j.place : [j.place];
+    const me = this.g.interior && this.g.interiorFrom ? this.g.interiorFrom : this.g.pos;
+    const list = W.points.filter((p) => (p.kind === 'door' && p.data && (j.kind === 'company' && (!j.place || j.place === 'office') ? p.data.company === j.company : types.includes(p.data.type))) || (p.kind === j.place && !p.data?.type));
+    return list.map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) })).sort((a, b) => a.d - b.d);
+  };
+  P.workplaceHtml = function (j, fallback) {
+    if (j.kind === 'abroad') { const cn = (D().countries || {})[j.country]; return `📍 근무지: <b>${cn ? cn.flag + ' ' + cn.name : '해외'}</b> ${fallback || ''} (현지에 가서 지원)`; }
+    const L = this.workplacesOf(j);
+    if (!L.length) return `📍 근무지: <b>${fallback || '-'}</b>`;
+    const near = L[0], dist = near.d < 1000 ? `${Math.round(near.d)}m` : `${(near.d / 1000).toFixed(1)}km`;
+    const names = L.slice(0, 3).map((x, i) => i ? x.p.name : `<b>${x.p.name}</b> (${dist})`).join(' · ');
+    return `📍 근무지: ${names}${L.length > 3 ? ` 외 ${L.length - 3}곳` : ''}`;
+  };
   P.jobsAt = function (place) {
     const J = D().jobs || {}, wid = this.g.worldId || 'korea';
     return Object.keys(J).filter((id) => {
@@ -75,11 +110,13 @@
           const req = self.meetsReq(j.req);
           const card = el('div', 'jobcard' + (mine ? ' mine' : ''));
           const extra = [self.daysText(j), j.season ? j.season.map((x) => HC.SEASON_KO ? HC.SEASON_KO[x] : x).join('') + ' 한정' : '', j.night ? '🌙 야간' : '', j.bonusCert ? Object.keys(j.bonusCert).map((c) => `${self.certName(c)} 우대 +${Math.round(j.bonusCert[c] * 100)}%`).join('') : '', j.rainBonus ? `비 오면 +${Math.round(j.rainBonus * 100)}%` : ''].filter(Boolean).join(' · ');
-          card.innerHTML = `<div class="nm">💼 ${j.name}${mine ? ' <span class="tag">내 일</span>' : ''}</div><div class="ds">${j.desc || ''}</div><div class="pr">시급 ${HC.won(j.wage)} · ${self.hoursText(j)} · ${extra}${(HC.Minigames && HC.Minigames.desc(j.game)) ? ' · ' + HC.Minigames.desc(j.game) : ''}</div>${req.ok ? '' : `<div class="no">${req.why.join(' · ')}</div>`}`;
+          const here = self.g.interior ? (self.g.world.points.find((q) => q.id === self.g.interior.pointId) || {}).name || self.g.interior.name : '';
+          card.innerHTML = `<div class="nm">💼 ${j.name}${mine ? ' <span class="tag">내 일</span>' : ''}</div>${here ? `<div class="post">📍 근무지: <b>${here}</b></div>` : ''}${mine ? '' : self.jobPostHtml(id)}<div class="ds">${j.desc || ''}</div><div class="pr">시급 ${HC.won(j.wage)} · ${self.hoursText(j)} · ${extra}${(HC.Minigames && HC.Minigames.desc(j.game)) ? ' · ' + HC.Minigames.desc(j.game) : ''}</div>${req.ok ? '' : `<div class="no">${req.why.join(' · ')}</div>`}`;
           const row = el('div', 'btnrow');
           if (!mine) {
-            const ap = el('button', 'btn primary', '지원하기'); ap.disabled = !req.ok;
-            ap.onclick = () => { s.job = { id, kind: j.kind === 'abroad' ? 'abroad' : 'parttime', since: self.g.clock.day, shifts: 0 }; ui.toast(`🎉 ${j.name}에 합격했어요! 근무 시간에 이 카운터에서 일하세요`, 4); ui.close(); };
+            const post = self.jobPost(id);
+            const ap = el('button', 'btn primary', post.open ? '지원하기' : `모집 마감 (다음 공고 ${self.dayText(post.next)})`); ap.disabled = !req.ok || !post.open;
+            ap.onclick = () => { s.job = { id, kind: j.kind === 'abroad' ? 'abroad' : 'parttime', since: self.g.clock.day, shifts: 0, at: here || null }; ui.toast(`🎉 ${j.name}에 합격했어요! 근무 시간에 이 카운터에서 일하세요`, 4); ui.close(); };
             row.appendChild(ap);
           } else {
             const w = el('button', 'btn primary', st.ok ? `일하기 (${shiftH}시간)` : !st.seasonOk ? '지금은 시즌이 아니에요' : !st.dayOk ? '오늘은 근무일이 아니에요' : '근무 시간이 아니에요');
@@ -98,7 +135,7 @@
           const card = el('div', 'jobcard' + (mine ? ' mine' : ''), `<div class="nm">🏢 ${j.name} <span class="dim">${co.name || ''}</span>${mine ? ' <span class="tag">내 회사</span>' : ''}</div><div class="ds">${j.desc || ''}</div><div class="pr">월급 ${HC.won(j.wage)}~ · ${self.daysText(j)} ${self.hoursText(j)}</div>${req.ok || mine ? '' : `<div class="no">${req.why.join(' · ')}</div>`}`);
           const row = el('div', 'btnrow');
           if (mine) { const w = el('button', 'btn primary', '출근해서 일하기'); w.onclick = () => { ui.closeAll(); self.workCompanyDay(); }; row.appendChild(w); }
-          else { const ap = el('button', 'btn primary', '면접 보기'); ap.disabled = !req.ok; ap.onclick = () => { ui.closeAll(); self.interviewFor(id); }; row.appendChild(ap); }
+          else { const post = self.jobPost(id); card.insertAdjacentHTML('beforeend', self.workplaceHtml(j, co.name) ? `<div class="post">${self.workplaceHtml(j, co.name)}</div>${self.jobPostHtml(id)}` : ''); const ap = el('button', 'btn primary', post.open ? '면접 보기' : `모집 마감 (다음 공고 ${self.dayText(post.next)})`); ap.disabled = !req.ok || !post.open; ap.onclick = () => { ui.closeAll(); self.interviewFor(id); }; row.appendChild(ap); }
           card.appendChild(row); b.appendChild(card);
         }
         if (s.job && s.job.kind === 'company') b.insertAdjacentHTML('beforeend', '<p class="hint">회사에 다니는 중이면 알바에 지원하면 회사를 그만두게 돼요.</p>');
@@ -196,7 +233,9 @@
           const j = J[id];
           const req = self.meetsReq(j.req);
           const card = el('div', 'jobcard', `<div class="nm">💼 ${j.name}</div><div class="ds">${j.desc || ''}</div><div class="pr">월급 ${HC.won(j.wage)}~ · ${self.daysText(j)} ${self.hoursText(j)}</div>${req.ok ? '' : `<div class="no">${req.why.join(' · ')}</div>`}`);
-          const ap = el('button', 'btn primary', '면접 보기'); ap.disabled = !req.ok;
+          card.insertAdjacentHTML('beforeend', `<div class="post">📍 근무지: <b>${(self.g.interior && (self.g.world.points.find((q) => q.id === self.g.interior.pointId) || {}).name) || co.name + ' 본사'}</b></div>${self.jobPostHtml(id)}`);
+          const post = self.jobPost(id);
+          const ap = el('button', 'btn primary', post.open ? '면접 보기' : `모집 마감 (다음 공고 ${self.dayText(post.next)})`); ap.disabled = !req.ok || !post.open;
           ap.onclick = () => { ui.closeAll(); self.interviewFor(id); };
           card.appendChild(ap); b.appendChild(card);
         }

@@ -50,7 +50,9 @@
           const j = J[k], req = self.meetsReq(j.req);
           const co = j.company && (D().companies || {})[j.company];
           const cn = j.country && (D().countries || {})[j.country];
-          b.insertAdjacentHTML('beforeend', `<div class="jobcard"><div class="nm">💼 ${j.name}${co ? ' · ' + co.name : ''}${cn ? ' · ' + cn.flag + ' ' + cn.name : ''}</div><div class="ds">${j.desc || ''}</div><div class="pr">${j.kind === 'company' ? '월급' : '시급'} ${HC.won(j.wage)} · ${self.daysText(j)} ${self.hoursText(j)} · 근무지: ${placeKo(j.place)}${j.season ? ' · ' + j.season.map((x) => HC.SEASON_KO ? HC.SEASON_KO[x] : x).join('') + ' 한정' : ''}</div>${req.ok ? '<div class="ok">지원 가능 ✅ — 근무지에 가서 지원하세요</div>' : `<div class="no">${req.why.join(' · ')}</div>`}</div>`);
+          b.insertAdjacentHTML('beforeend', `<div class="jobcard"><div class="nm">💼 ${j.name}${co ? ' · ' + co.name : ''}${cn ? ' · ' + cn.flag + ' ' + cn.name : ''}</div><div class="ds">${j.desc || ''}</div><div class="pr">${j.kind === 'company' ? '월급' : '시급'} ${HC.won(j.wage)} · ${self.daysText(j)} ${self.hoursText(j)} ${j.season ? ' · ' + j.season.map((x) => HC.SEASON_KO ? HC.SEASON_KO[x] : x).join('') + ' 한정' : ''}</div><div class="post">${self.workplaceHtml(j, placeKo(j.place))}</div>${self.jobPostHtml(k)}${!self.jobPost(k).open ? '' : req.ok ? '<div class="ok">지원 가능 ✅ — 근무지에 가서 지원하세요</div>' : `<div class="no">${req.why.join(' · ')}</div>`}</div>`);
+          const wl = j.kind !== 'abroad' && self.workplacesOf(j)[0];
+          if (wl) { const card = b.lastElementChild, mk = el('button', 'btn small', `📍 ${wl.p.name} 표시`); mk.onclick = () => { self.g.waypoint = wl.p; ui.toast(`📍 ${wl.p.name} 표시했어요 (화면 위 나침반)`); }; card.appendChild(mk); }
         }
       } });
     }

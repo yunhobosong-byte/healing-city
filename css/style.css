@@ -132,6 +132,7 @@ button.row { cursor: pointer; } button.row:hover { background: #fff7ed; }
 .jobcard.mine { background: #fff7ed; border: 2px solid #fdba74; }
 .jobcard .nm, .msgcard .nm { font-weight: 800; } .jobcard .ds, .msgcard .ds { font-size: 13px; color: #475569; margin: 3px 0; line-height: 1.5; }
 .jobcard .pr { font-size: 13px; color: #ea580c; font-weight: 700; }
+.jobcard .post { font-size: 13px; color: #334155; margin: 3px 0; line-height: 1.5; } .jobcard .post.closed { color: #94a3b8; } .jobcard .post .warn { color: #dc2626; }
 .msgcard.fest { background: #fef3c7; }
 .tag { background: #ff8a3d; color: #fff; border-radius: 6px; padding: 0 6px; font-size: 11px; }
 .badge { background: #ef4444; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }

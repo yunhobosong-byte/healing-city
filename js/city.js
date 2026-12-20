@@ -653,8 +653,9 @@ window.HC = window.HC || {};
       '0,0': 'military', '1,0': 'prison', '3,8': 'motors', '2,7': 'fire', '0,6': 'adopt', '8,5': 'observatory', '7,3': 'cinema', '3,9': 'park', '8,6': 'casino', '5,8': 'park'
     });
     const COMPANY = {
-      '8,3': ['haneul_tech', '하늘테크', FA.glassBlue], '9,3': ['daon_bio', '다온바이오', FA.glassTeal], '8,4': ['blue_finance', '블루파이낸스', FA.glassDark],
-      '9,4': ['mirae_motors', '미래모터스', FA.office], '9,5': ['nuri_ent', '누리엔터', FA.glassBlue], '7,6': ['saebom_food', '새봄푸드', FA.glassTeal]
+      // [회사 id(data.js companies), 이름, 외관, 같은 건물에 입주한 두 번째 회사]
+      '8,3': ['haneul_elec', '하늘전자', FA.glassBlue, ['pixel_games', '픽셀게임즈']], '9,3': ['nuri_soft', '누리소프트', FA.glassTeal, ['bada_shipping', '바다해운']], '8,4': ['hangang_bank', '한강금융', FA.glassDark, ['pureun_energy', '푸른에너지']],
+      '9,4': ['daeyang_motors', '대양자동차', FA.office, ['tunton_const', '튼튼건설']], '9,5': ['byeolbit_ent', '별빛엔터', FA.glassBlue], '7,6': ['matna_foods', '맛나식품', FA.glassTeal]
     };
     // 작은 가게 (블록별)
     const SHOPS = {
@@ -1108,6 +1109,12 @@ window.HC = window.HC || {};
         sign(comp[1], { bg: '#0d1b2a', fg: '#ffffff', border: '#9fb3c4' }, fr.fx, SLAB + 5.6, fr.fz, fr.rot, 8);
         D.add(HC.geo.box, M.metal, fr.fx + Math.sin(fr.rot) * 2.5, SLAB + 4.2, fr.fz + Math.cos(fr.rot) * 2.5, fr.rot, 9, 0.3, 5);
         clearSpots.push([p.x, p.z, 4]); landmarks.push({ name: comp[1], x: p.x, z: p.z, prio: 3 });
+        if (comp[3]) { // 같은 건물 두 번째 회사: 옆 출입구
+          const a2 = along(fr, -Math.min(9, (P0.x1 - P0.x0) * 0.3));
+          const p2 = door('office', comp[3][0], comp[3][1] + ' 사무소', a2.x, a2.z, fr.rot, { company: comp[3][0] });
+          sign(comp[3][1], { bg: '#1e293b', fg: '#ffffff', border: '#9fb3c4' }, a2.x, SLAB + 3.4, a2.z, fr.rot, 5);
+          clearSpots.push([p2.x, p2.z, 3]); landmarks.push({ name: comp[3][1], x: p2.x, z: p2.z, prio: 2 });
+        }
       } else if (o.hotel) {
         sign('그랜드하루 호텔', { bg: '#1b1b1b', fg: '#e8c872', size: 0.6 }, tfr.fx, t0.top - 6, tfr.fz, tfr.rot, 24, { board: false, off: 0.05 });
         sign('그랜드하루 호텔', { bg: '#1b1b1b', fg: '#e8c872', size: 0.6 }, back.fx, t0.top - 6, back.fz, back.rot, 24, { board: false, off: 0.05 });
