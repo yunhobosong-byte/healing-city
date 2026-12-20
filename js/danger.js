@@ -40,6 +40,75 @@
     return P;
   }
 
+  // 털 수 있는 곳 (총을 든 채 E)
+  const ROB = {
+    atm: { label: 'ATM 부수기', min: 3e5, max: 8e5, dur: 6, lv: 2 },
+    shop: { label: '계산대 털기', min: 5e5, max: 1.5e6, dur: 8, lv: 2 },
+    menu: { label: '카운터 털기', min: 2e5, max: 8e5, dur: 7, lv: 2 },
+    clothes: { label: '계산대 털기', min: 1e6, max: 3e6, dur: 9, lv: 2 },
+    ticket: { label: '매표소 털기', min: 5e5, max: 1.5e6, dur: 8, lv: 2 },
+    lotto: { label: '복권 판매대 털기', min: 3e5, max: 1e6, dur: 6, lv: 2 },
+    bank: { label: '은행 금고 털기', min: 8e6, max: 3e7, dur: 16, lv: 3 },
+    casino: { label: '카지노 금고 털기', min: 1.5e7, max: 5e7, dur: 18, lv: 3 }
+  };
+  HC.ROB = ROB;
+  // ---------- 차 문 (열어서 엄폐) ----------
+  const doorGlass = new T.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.1, metalness: 0.6 });
+  function carDoor(m) {
+    if (m.userData.door) return m.userData.door;
+    const body = m.children[0];
+    let hw = 0.93, top = 1.45;
+    if (body && body.geometry) { body.geometry.computeBoundingBox(); const bb = body.geometry.boundingBox; hw = Math.max(0.7, Math.min(1.2, Math.max(-bb.min.x, bb.max.x))); }
+    const len = m.userData.len || 4.4, DL = Math.min(1.15, len * 0.27), hz = len * 0.08 + 0.45;
+    const piv = new T.Group(); piv.position.set(-hw - 0.01, 0, hz);
+    const panel = new T.Mesh(new T.BoxGeometry(0.07, 0.66, DL), body ? body.material : new T.MeshStandardMaterial({ color: 0x888888 }));
+    panel.position.set(-0.035, 0.7, -DL / 2);
+    const glass = new T.Mesh(new T.BoxGeometry(0.04, 0.4, DL * 0.85), doorGlass); glass.position.set(-0.035, 1.23, -DL / 2 + 0.06);
+    piv.add(panel, glass); piv.visible = false; m.add(piv);
+    return (m.userData.door = { piv, DL, hw, hz, a: 0, target: 0, top });
+  }
+  const OPEN = 1.1;
+  function doorStep(m, dt) {
+    const d = m.userData.door; if (!d) return;
+    d.a += (d.target - d.a) * Math.min(1, dt * 7);
+    if (Math.abs(d.target - d.a) < 0.01) d.a = d.target;
+    d.piv.rotation.y = d.a; d.piv.visible = d.a > 0.03;
+  }
+  // 열린 문 → 월드 선분 {ax,az,bx,bz,y0,y1}
+  function doorSeg(m) {
+    const d = m.userData.door; if (!d || d.a < 0.5) return null;
+    const r = m.rotation.y, Rx = Math.cos(r), Rz = -Math.sin(r), Fx = Math.sin(r), Fz = Math.cos(r);
+    const hx = -d.hw, hz = d.hz, ex = hx - d.DL * Math.sin(d.a), ez = hz - d.DL * Math.cos(d.a);
+    const P = m.position;
+    return { ax: P.x + Rx * hx + Fx * hz, az: P.z + Rz * hx + Fz * hz, bx: P.x + Rx * ex + Fx * ez, bz: P.z + Rz * ex + Fz * ez, y0: P.y + 0.35, y1: P.y + 1.45 };
+  }
+  // 문 뒤 (차 옆) 자리: 차 기준 로컬 좌표 → 월드
+  function behindDoor(m) {
+    const d = carDoor(m), r = m.rotation.y, Rx = Math.cos(r), Rz = -Math.sin(r), Fx = Math.sin(r), Fz = Math.cos(r);
+    const lx = -d.hw - 0.55, lz = d.hz - d.DL * 0.62;
+    return { x: m.position.x + Rx * lx + Fx * lz, z: m.position.z + Rz * lx + Fz * lz };
+  }
+  // 2D 선분 교차: 교차하면 a→b 위의 비율 t, 아니면 -1
+  function segX(ax, az, bx, bz, cx, cz, dx, dz) {
+    const rX = bx - ax, rZ = bz - az, sX = dx - cx, sZ = dz - cz, den = rX * sZ - rZ * sX;
+    if (Math.abs(den) < 1e-9) return -1;
+    const t = ((cx - ax) * sZ - (cz - az) * sX) / den, u = ((cx - ax) * rZ - (cz - az) * rX) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+  }
+  // 선분이 차(직사각형)를 지나면 비율 t, 아니면 -1
+  function segCar(ax, az, bx, bz, cx, cz, rot, hw, hl) {
+    const Rx = Math.cos(rot), Rz = -Math.sin(rot), Fx = Math.sin(rot), Fz = Math.cos(rot);
+    const lx0 = (ax - cx) * Rx + (az - cz) * Rz, lz0 = (ax - cx) * Fx + (az - cz) * Fz;
+    const lx1 = (bx - cx) * Rx + (bz - cz) * Rz, lz1 = (bx - cx) * Fx + (bz - cz) * Fz;
+    let t0 = 0, t1 = 1;
+    for (const [o, e, h] of [[lx0, lx1 - lx0, hw], [lz0, lz1 - lz0, hl]]) {
+      if (Math.abs(e) < 1e-9) { if (o < -h || o > h) return -1; continue; }
+      let a = (-h - o) / e, b = (h - o) / e; if (a > b) { const q = a; a = b; b = q; }
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return -1;
+    }
+    return t0;
+  }
+
   class Danger {
     constructor(g) {
       this.g = g;
@@ -74,6 +143,8 @@
       if (s.hp < cap) s.hp = Math.min(cap, s.hp + dt * (inj ? 0.02 : 0.06));
       this.hitCd -= dt;
       this._prisonUpdate();
+      this._doors(dt);
+      this._robTick(dt);
       if (!g.interior) {
         if (!g.vehicle) this._footCollide();
         this._updatePolice(dt);
@@ -238,7 +309,7 @@
       const need = Math.min(4, this.wanted + 1) - this.police.filter((p) => p.mode !== 'leave' && p.hp > 0).length;
       if (need > 0) this._dispatch(need, null);
     }
-    _me() { const g = this.g; return g.vehicle ? g.vehicle.mesh.position : g.pos; }
+    _me() { const g = this.g; if (g.interior && g.interiorFrom) return g.interiorFrom; return g.vehicle ? g.vehicle.mesh.position : g.pos; }
 
     // ================= 도로 그래프 (경찰차 길찾기) =================
     _buildGraph() {
@@ -372,6 +443,13 @@
       if (Math.abs(da) > 0.5) tv = 7;
       if (stopAt) tv = Math.min(tv, Math.max(0, (d - stopAt) * 1.2));
       if (d < 1) tv = 0;
+      // 경찰관이 내려서 문 뒤에 숨어 있는 동안은 차를 세워 둠 (멀어지면 다시 타고 쫓아감)
+      const door = carDoor(p.mesh);
+      if (p.deployed) {
+        if (p.mode === 'leave' || distMe > 42 || (g.vehicle && Math.abs(g.vehicle.speed) > 6 && distMe > 22)) { p.deployed = false; door.target = 0; }
+        else tv = 0;
+      }
+      if (!p.deployed && door.a > 0.08) tv = 0; // 문 닫힐 때까지 출발 안 함
       // 앞에 차(일반 차/내 차)가 있으면 속도 줄임
       const fx = Math.sin(p.rot), fz = Math.cos(p.rot);
       const TR = g.traffic;
@@ -397,32 +475,47 @@
       this.crime = null;
       for (const q of this.police) { q.mode = 'leave'; q.path = null; }
     }
-    // 경찰관: 차가 서면 내려서, 달리는 중이면 창밖으로 총을 쏨
+    // 경찰관: 차를 세우고 운전석 문을 연 뒤, 문 뒤에 숨었다가 고개를 내밀어 쏨 (달리는 차에서는 안 쏨)
     _officer(p, dt, me, distMe) {
       const g = this.g;
       if (!p.off) { p.off = makeOfficer(this._seed++); p.off.root.visible = false; this.group.add(p.off.root); }
-      const O = p.off;
+      const O = p.off, door = carDoor(p.mesh);
       if (p.offDown > 0) { p.offDown -= dt; O.root.rotation.x = -Math.PI / 2; O.root.position.y = 0.3; if (p.offDown <= 0) { O.root.rotation.x = 0; } return; }
-      const out = p.v < 0.5 && distMe < 45;
+      if (!p.deployed && p.v < 0.5 && distMe < 40 && p.mode === 'chase') { p.deployed = true; door.target = OPEN; p.cov = rand(0.6, 1.2); p.peek = false; }
+      if (!p.deployed && p.mode !== 'chase' && p.v < 0.5 && distMe < 30 && !g.vehicle) { p.deployed = true; door.target = OPEN; }
+      const out = p.deployed && door.a > OPEN * 0.75;
       O.root.visible = out;
-      if (out) {
-        const sx = Math.cos(p.rot), sz = -Math.sin(p.rot);
-        O.root.position.set(p.x - sx * 2.0, p.mesh.position.y, p.z - sz * 2.0);
-        O.root.rotation.set(0, Math.atan2(me.x - O.root.position.x, me.z - O.root.position.z), 0);
-        HC.animatePerson(O, dt, 0);
-        // 걸어서 도망 안 가고 가까이 서 있으면 체포
-        if (!g.vehicle && distMe < 3.5) { this._arrestT = (this._arrestT || 0) + dt; if (this._arrestT > 2) { this._arrestT = 0; this.arrest(false); return; } } else this._arrestT = 0;
-      }
-      // 사격: 수배 중일 때만 (체포·출소 뒤에는 새 범죄 전까지 안 쏨)
-      if (!this.wanted || p.mode !== 'chase' || this.s.prison) return;
+      if (!out) return;
+      const bd = behindDoor(p.mesh);
+      O.root.position.set(bd.x, p.mesh.position.y, bd.z);
+      O.root.rotation.set(0, Math.atan2(me.x - bd.x, me.z - bd.z), 0);
+      // 엄폐 ↔ 사격 번갈아
+      p.cov -= dt;
+      if (p.cov <= 0) { p.peek = !p.peek; p.cov = p.peek ? rand(1.0, 1.8) : rand(1.0, 2.2); if (p.peek) p.shootT = Math.min(p.shootT, rand(0.2, 0.5)); }
+      const armed = this.wanted && p.mode === 'chase' && !this.s.prison;
+      HC.animatePerson(O, dt, 0);
+      if (armed && !p.peek) { // 문 뒤에 쪼그려 앉음
+        O.hip.position.y = 0.55;
+        for (const l of O.legs) { l.hp.rotation.x = -1.25; l.kn.rotation.x = 2.0; }
+        O.torso.rotation.x = 0.35;
+      } else if (armed) { for (const a of O.arms) { a.sh.rotation.x = -1.45; a.el.rotation.x = -0.1; } }
+      p.crouch = armed && !p.peek;
+      // 걸어서 도망 안 가고 가까이 서 있으면 체포
+      if (!g.vehicle && Math.hypot(me.x - bd.x, me.z - bd.z) < 3.0) { this._arrestT = (this._arrestT || 0) + dt; if (this._arrestT > 2) { this._arrestT = 0; this.arrest(false); return; } } else this._arrestT = 0;
+      // 사격: 수배 중일 때만 (체포·출소 뒤에는 새 범죄 전까지 안 쏨), 고개를 내밀었을 때만
+      if (!armed || !p.peek) return;
       p.shootT -= dt;
-      if (p.shootT <= 0 && distMe < (out ? 45 : 30) && this._losClear(p.x, p.z, me.x, me.z)) {
-        p.shootT = rand(0.55, 1.0);
-        const from = out ? new T.Vector3(O.root.position.x, p.mesh.position.y + 1.3, O.root.position.z) : new T.Vector3(p.x, p.mesh.position.y + 1.3, p.z);
+      if (p.shootT <= 0 && distMe < 45 && this._losClear(bd.x, bd.z, me.x, me.z)) {
+        p.shootT = rand(0.45, 0.9);
+        const from = new T.Vector3(bd.x, p.mesh.position.y + 1.35, bd.z);
         const mv = g.vehicle ? Math.abs(g.vehicle.speed) : Math.hypot(g.vel.x, g.vel.z);
         const chance = HC.clamp(0.55 - distMe / 90 - mv / 35, 0.1, 0.5);
-        const hit = Math.random() < chance;
-        const to = new T.Vector3(me.x + (hit ? 0 : rand(-2.5, 2.5)), (g.vehicle ? g.vehicle.mesh.position.y : g.pos.y) + (hit ? 1.0 : rand(0.3, 2.2)), me.z + (hit ? 0 : rand(-2.5, 2.5)));
+        let hit = Math.random() < chance;
+        let to = new T.Vector3(me.x + (hit ? 0 : rand(-2.5, 2.5)), (g.vehicle ? g.vehicle.mesh.position.y : g.pos.y) + (hit ? 1.0 : rand(0.3, 2.2)), me.z + (hit ? 0 : rand(-2.5, 2.5)));
+        if (hit && !g.vehicle) {
+          const cv = this._coverBetween(from.x, from.z, me.x, me.z, p);
+          if (cv) { hit = false; to = new T.Vector3(cv.x, cv.y, cv.z); this._spark(to, true); if (HC.sound && distMe < 30) HC.sound.play('bump'); if (!this._coverTip) { this._coverTip = true; g.ui.toast(`🛡️ ${cv.what}가 총알을 막았어요!`, 2); } }
+        }
         this._tracer(from, to);
         this._gunSound(distMe);
         if (hit) {
@@ -435,6 +528,81 @@
           else this.damage(rand(5, 9), '총상');
         }
       }
+    }
+    // 경찰 총알을 막는 엄폐물: 열린 차 문(가까이 붙어 있을 때 85%) · 차(옆에 붙어 있을 때 75%)
+    _coverBetween(ax, az, bx, bz, shooter) {
+      const g = this.g, segs = [];
+      const doors = [];
+      for (const m of g.life.carMeshes.values()) if (m.parent) doors.push(m);
+      for (const q of this.police) if (q !== shooter) doors.push(q.mesh);
+      for (const m of doors) {
+        const d = doorSeg(m); if (!d) continue;
+        if (Math.hypot((d.ax + d.bx) / 2 - bx, (d.az + d.bz) / 2 - bz) > 2.2) continue;
+        const t = segX(ax, az, bx, bz, d.ax, d.az, d.bx, d.bz);
+        if (t >= 0 && Math.random() < 0.85) return { x: ax + (bx - ax) * t, y: (d.y0 + d.y1) / 2, z: az + (bz - az) * t, what: '차 문' };
+      }
+      for (const c of this._carsNear(bx, bz, 4)) {
+        if (shooter && c.ref === shooter) continue;
+        const m = c.mesh, hl = (c.len || 4.4) / 2, rot = c.rot != null ? c.rot : m.rotation.y, cx = c.px != null ? c.px : m.position.x, cz = c.pz != null ? c.pz : m.position.z;
+        const t = segCar(ax, az, bx, bz, cx, cz, rot, 0.95, hl);
+        if (t >= 0 && t < 0.98 && Math.random() < 0.75) return { x: ax + (bx - ax) * t, y: m.position.y + 0.9, z: az + (bz - az) * t, what: '차' };
+      }
+      return null;
+    }
+    // 차 문: 내 차는 X 로 열고 닫음 · 내릴 때 자동으로 열림
+    _doors(dt) {
+      const g = this.g;
+      for (const m of g.life.carMeshes.values()) {
+        const d = m.userData.door; if (!d) continue;
+        if (g.vehicle && g.vehicle.mesh === m && Math.abs(g.vehicle.speed) > 2) d.target = 0;
+        doorStep(m, dt);
+      }
+      for (const p of this.police) doorStep(p.mesh, dt);
+      if (!g.interior && !g.vehicle && g.input && g.input.hit && g.input.hit('KeyX') && !g.ui.isOpen()) {
+        let best = null, bd = 4;
+        for (const m of g.life.carMeshes.values()) { if (!m.parent) continue; const d = Math.hypot(m.position.x - g.pos.x, m.position.z - g.pos.z); if (d < bd) { bd = d; best = m; } }
+        if (best) { const d = carDoor(best); d.target = d.target > 0 ? 0 : OPEN; if (HC.sound) HC.sound.play('carDoor'); }
+      }
+    }
+    // ================= 강도 =================
+    _robTick(dt) {
+      const R = this.robbing; if (!R) return;
+      const g = this.g, s = this.s;
+      const here = g.interior ? (g.interior.pointId || g.interior.type) : 'world';
+      const far = Math.hypot(g.pos.x - R.p.x, g.pos.z - R.p.z) > 3.6;
+      if (here !== R.where || far || !(g.gun && g.gun.equipped) || g.vehicle) {
+        this.robbing = null;
+        if (R.got > 0) g.life.earn(R.got, '💰 강도 (일부)');
+        g.ui.toast(R.got > 0 ? `🏃 도중에 그만뒀어요 — ${HC.won(R.got)}만 챙겼어요` : '🏃 강도를 그만뒀어요', 4);
+        return;
+      }
+      R.t += dt;
+      const want = Math.round(R.total * Math.min(1, R.t / R.dur) / 1000) * 1000;
+      R.got = want;
+      if (R.t >= R.dur) {
+        this.robbing = null;
+        g.life.earn(R.total, '💰 강도');
+        g.ui.toast(`💰 ${HC.won(R.total)}을 털었어요! 🚨 경찰이 오고 있어요 — 도망치세요`, 6);
+        if (HC.sound) HC.sound.play('cash');
+        s.stats.robberies = (s.stats.robberies || 0) + 1;
+      }
+    }
+    rob(p) {
+      const g = this.g, s = this.s, I = ROB[p.kind];
+      if (!I || this.robbing) return;
+      if (s.prison) return;
+      if (!(g.gun && g.gun.equipped)) { g.ui.toast('🔫 총을 꺼내야(1) 털 수 있어요', 3); return; }
+      const where = g.interior ? (g.interior.pointId || g.interior.type) : 'world';
+      const key = g.interior ? where : `atm:${Math.round(p.x)},${Math.round(p.z)}`;
+      s.robbed = s.robbed || {};
+      if (s.robbed[key] != null && g.clock.day - s.robbed[key] < 3) { g.ui.toast('💸 얼마 전에 털린 곳이라 금고가 비어 있어요 (3일 뒤에 다시)', 4); return; }
+      s.robbed[key] = g.clock.day;
+      const total = Math.round((I.min + Math.random() * (I.max - I.min)) / 10000) * 10000;
+      this.robbing = { p, t: 0, dur: I.dur, total, got: 0, where };
+      this.raiseWanted(I.lv, I.lv >= 3 ? '🚨 무장 강도! 은행 경보가 울렸어요 — 특공대급 경찰이 출동합니다' : '🚨 강도 신고! 경찰이 출동합니다');
+      this.lostT = -120; // 가게 안에 숨어도 금방 잠잠해지지 않음
+      g.ui.toast(`🔫 "손 들어! 돈 내놔!" — ${I.label}: ${I.dur}초 동안 가까이서 버티세요`, 5);
+      if (HC.sound) HC.sound.play(p.kind === 'atm' ? 'crash' : 'bell');
     }
     _lose() {
       this.g.ui.toast('😮‍💨 경찰을 따돌렸어요. 수배가 풀렸습니다', 5);
@@ -631,7 +799,11 @@
     // ================= 총 맞기 판정 (gun.js 가 쏠 때마다 부름) =================
     onShot(origin, dir, info) {
       const g = this.g;
-      if (g.interior) return null;
+      if (g.interior) {
+        const it = g.interior;
+        if (!it.isHome && it.type !== 'gunshop' && it.type !== 'military' && !this.robbing && !this.s.prison) { this.raiseWanted(2, '🚨 건물 안 총성 신고! 경찰이 출동합니다'); this.lostT = -60; }
+        return null;
+      }
       const maxD = 180;
       // 벽에 막히는 거리
       let wallT = maxD;
@@ -658,7 +830,17 @@
         bt = t; best = { ref, kind };
       };
       if (g.crowd) for (const p of g.crowd.people) if (p.P.root.visible && !(p.down > 0)) cyl(p.x, p.P.root.position.y, p.z, 0.32, 1.75, p, 'person');
-      for (const pc of this.police) if (pc.off && pc.off.root.visible && !(pc.offDown > 0)) cyl(pc.off.root.position.x, pc.off.root.position.y, pc.off.root.position.z, 0.32, 1.8, pc, 'officer');
+      for (const pc of this.police) if (pc.off && pc.off.root.visible && !(pc.offDown > 0)) cyl(pc.off.root.position.x, pc.off.root.position.y, pc.off.root.position.z, 0.32, pc.crouch ? 1.1 : 1.8, pc, 'officer');
+      // 열린 차 문 (경찰차·내 차)
+      const doorHit = (m, ref) => {
+        const d = doorSeg(m); if (!d) return;
+        const far = 200, t2 = segX(origin.x, origin.z, origin.x + dir.x * far, origin.z + dir.z * far, d.ax, d.az, d.bx, d.bz);
+        if (t2 < 0) return; const t = t2 * far; if (t < 0.3 || t >= bt) return;
+        const y = origin.y + dir.y * t; if (y < d.y0 || y > d.y1) return;
+        bt = t; best = { ref, kind: 'door' };
+      };
+      for (const pc of this.police) doorHit(pc.mesh, pc);
+      for (const m of g.life.carMeshes.values()) if (m.parent) doorHit(m, null);
       // 차(상자)
       const box = (m, len, ref, kind) => {
         const r = m.rotation.y, cs = Math.cos(r), sn = Math.sin(r);
@@ -679,6 +861,7 @@
       if (best) this._spark(point, true); // 벽 자국은 gun.js 가 그림
       if (!best) return { point, kind: bt < maxD ? 'wall' : null };
       const R = best.ref;
+      if (best.kind === 'door') { if (HC.sound) HC.sound.play('bump'); if (R && !this.wanted) this.raiseWanted(2, '🚨 경찰차에 총을 쐈어요!'); return { point, kind: 'door' }; }
       if (best.kind === 'person') this.hitPerson(R, 0, 'gun');
       else if (best.kind === 'officer') { R.offDown = 25; if (HC.sound) HC.sound.play('bump'); this.raiseWanted(3, '🚨 경찰관이 총에 맞았어요! 경찰 지원 병력이 몰려옵니다'); }
       else if (best.kind === 'pcar') { R.hp = Math.max(0, R.hp - 6); if (R.hp <= 0 && !R.dead) { R.dead = true; this.g.ui.toast('💥 경찰차가 멈췄어요', 3); } this.raiseWanted(Math.max(2, this.wanted), '🚨 경찰차에 총격! 수배 단계가 올라갑니다'); }
@@ -763,6 +946,10 @@
         if (per.act === 'sleep') { const nx = this._nextNightCheck(); t += ` · 🔦 다음 순찰 ${String(Math.floor(nx / 60)).padStart(2, '0')}:00`; }
         if (T && P.tun > 0) t += ` · 🕳️ 땅굴 ${P.tun.toFixed(1)}/${T.len}m`;
         w.textContent = t;
+      }
+      else if (w && this.robbing) {
+        const R = this.robbing; w.classList.remove('hidden');
+        w.textContent = `🔫 털고 있어요 ${Math.round(Math.min(1, R.t / R.dur) * 100)}% · 💰 ${HC.won(R.got)} — 가까이서 버티세요`;
       }
       else if (w) {
         const on = this.wanted > 0 || !!this.crime;
@@ -910,6 +1097,42 @@
       this.addSkill('fitness', 0.4); s.mood = Math.min(100, s.mood + 4); s.energy = Math.max(0, s.energy - 6);
       g.ui.toast('🏋️ 30분 동안 턱걸이·농구를 했어요', 3);
     }, '🏋️ 운동 중…');
+  };
+  // ---------- 강도: 총을 든 채 다가가면 "털기" ----------
+  const _fn = GP.findNear;
+  GP.findNear = function () {
+    const p = _fn.apply(this, arguments);
+    if (p && !p._rob && ROB[p.kind] && this.gun && this.gun.equipped && !this.vehicle && !(this.life.s && this.life.s.prison)) {
+      const it = this.interior;
+      if (!it || (!it.isHome && it.type !== 'gunshop')) return Object.assign({}, p, { name: `🔫 ${ROB[p.kind].label} (E)`, _rob: p });
+    }
+    return p;
+  };
+  const _up = LP.usePoint;
+  LP.usePoint = function (p) { if (p && p._rob) return this.g.danger && this.g.danger.rob(p._rob); return _up.apply(this, arguments); };
+  // 총: 집·교도소 말고는 건물 안에서도 꺼낼 수 있음 (강도용)
+  if (HC.Gun && HC.Gun.prototype._why) {
+    const _why = HC.Gun.prototype._why;
+    HC.Gun.prototype._why = function () {
+      const g = this.g, it = g.interior;
+      if (it && !g.vehicle && !g.viewing && !g.sitting) {
+        if (it.isHome) return '집 안에서는 총을 꺼낼 수 없어요';
+        if (it.type === 'prison') return '교도소에서는 총을 꺼낼 수 없어요';
+        return null;
+      }
+      return _why.call(this);
+    };
+  }
+  // 차에서 내리면 운전석 문이 열린 채로 (GTA 처럼) · 탈 때 닫힘
+  const _tv = GP.toggleVehicle;
+  GP.toggleVehicle = function () {
+    const v = this.vehicle, m = v && v.mesh;
+    const r = _tv.apply(this, arguments);
+    if (v && !this.vehicle && m && v.kind !== 'boat' && [...this.life.carMeshes.values()].includes(m)) {
+      carDoor(m).target = OPEN; if (HC.sound) HC.sound.play('carDoor');
+      if (!this.life.s._doorTip) { this.life.s._doorTip = true; this.ui.toast('🚪 X — 차 문 열기/닫기 · 열린 문 뒤에 숨으면 경찰 총알을 막아요', 6); }
+    } else if (!v && this.vehicle && this.vehicle.mesh && this.vehicle.mesh.userData.door) this.vehicle.mesh.userData.door.target = 0;
+    return r;
   };
   // 수감 중엔 주황색 죄수복
   const _ao = LP.applyOutfit;

@@ -371,7 +371,13 @@
     c.cafSpots = [];
     for (const x of [-18, -11.5, -5.5]) for (const z of [8, 13.5, 19]) {
       c.table(x, z, 3.6, 1.0, 0x94a3b8, [[-1, -0.75], [1, -0.75], [-1, 0.75], [1, 0.75]]);
-      c.cafSpots.push({ x: x - 1, z: z - 1.1, ry: 0 }, { x: x + 1, z: z + 1.1, ry: Math.PI });
+      for (const [cx, cz] of [[-1, -0.75], [1, 0.75], [1, -0.75], [-1, 0.75]]) {
+        // 식판 + 밥그릇 + 국그릇
+        c.deco(x + cx, 0.75, z + cz * 0.42, 0.5, 0.03, 0.34, 0xa1a1aa);
+        c.deco(x + cx - 0.12, 0.78, z + cz * 0.42, 0.13, 0.06, 0.13, 0xf5f5f4); c.deco(x + cx + 0.12, 0.78, z + cz * 0.42, 0.13, 0.06, 0.13, 0xb45309);
+        // 의자에 앉는 자리 (의자 뒤에서 다가와 앉음)
+        c.cafSpots.push({ x: x + cx, z: z + cz * 1.08, ry: cz < 0 ? 0 : Math.PI, sit: true, app: [x + cx, z + cz * 2.1] });
+      }
     }
     // ---- 운동장 (남동, 하늘이 보이는 마당) ----
     wallH(8, 28, 2, [[18, 2.4]]); wallV(2, 22, 8, []);
@@ -412,6 +418,7 @@
         pts.push([lx, PR.hallZ]);
         if (t) pts.push([t.out[0], PR.hallZ], t.out, t.in);
       }
+      if (spot.app) pts.push(spot.app);
       pts.push([spot.x, spot.z]);
       return pts;
     };
@@ -419,11 +426,26 @@
       const P = HC.makePerson(look); P.root.position.set(spot.x, 0, spot.z); c.group.add(P.root);
       return { P, zone, spot, path: [], wait: 0, key: '' };
     };
-    const go = (a, zone, spot) => { a.path = route(a.zone, zone, spot, a.P.root.position); a.zone = zone; a.spot = spot; };
+    const go = (a, zone, spot) => {
+      const R = a.P.root.position;
+      let from = HC.prisonZoneOf(R.x, R.z); if (from === 'mycell') from = 'cell' + PR.my; if (from === 'tunnel') from = 'hall';
+      // 감방 앞 복도(z -9~-5, x<0)는 복도로 본다
+      a.path = route(from, zone, spot, R); a.zone = zone; a.spot = spot;
+    };
     const stepMover = (a, dt, sp) => {
       if (a.wait > 0) { a.wait -= dt; HC.animatePerson(a.P, dt, 0); return false; }
       const t = a.path[0];
-      if (!t) { if (a.spot.ry != null) a.P.root.rotation.y = a.spot.ry; HC.animatePerson(a.P, dt, 0); return true; }
+      if (!t) {
+        if (a.spot.ry != null) a.P.root.rotation.y = a.spot.ry;
+        if (a.spot.sit) {
+          // 의자에 앉아 숟가락질
+          HC.animatePerson(a.P, dt, 0, { sit: true });
+          a.eatT = (a.eatT || Math.random() * 6) + dt;
+          const arm = a.P.arms.find((q) => q.s > 0) || a.P.arms[0], up = Math.max(0, Math.sin(a.eatT * 2.2)) ** 3;
+          arm.sh.rotation.x = -0.55 - up * 0.6; arm.el.rotation.x = -0.5 - up * 1.3;
+        } else HC.animatePerson(a.P, dt, 0);
+        return true;
+      }
       const R = a.P.root.position, dx = t[0] - R.x, dz = t[1] - R.z, d = Math.hypot(dx, dz);
       if (d < 0.15) { a.path.shift(); return false; }
       const m = Math.min(sp * dt, d); R.x += dx / d * m; R.z += dz / d * m;
@@ -445,7 +467,7 @@
     guards.push(Object.assign(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'hall', gPatrol[0]), { patrol: gPatrol, pi: 0 }));
     guards.push(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'lobby', { x: 1.5, z: 14 }));
     guards.push(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'lobby', { x: 5, z: 14 }));
-    c.guards = guards;
+    c.guards = guards; c.inmates = inmates;
     const guardPost = {
       meal: [['caf', { x: -14, z: 5.2, ry: Math.PI }], ['caf', { x: -4, z: 21, ry: Math.PI }]],
       work: [['work', { x: 14, z: -6.4, ry: Math.PI }], ['work', { x: 26, z: -13, ry: -Math.PI / 4 }]],
@@ -462,7 +484,7 @@
         inmates.forEach((a, k) => {
           a.wait = (k % 6) * 0.7;
           if (per.act === 'sleep' || per.act === 'cell') go(a, 'cell' + a.cell, a.home);
-          else if (per.act === 'meal') go(a, 'caf', pick(c.cafSpots, k * 2 + 1));
+          else if (per.act === 'meal') go(a, 'caf', pick(c.cafSpots, k * 3 + (k >= 12 ? 1 : 0)));
           else if (per.act === 'work') go(a, 'work', pick(c.workSpots, k + 1));
           else if (per.act === 'yard') go(a, 'yard', pick(c.yardSpots, k));
           else { const r = k % 3; if (r === 0) go(a, 'yard', pick(c.yardSpots, k + 3)); else if (r === 1) go(a, 'hall', pick(c.hallSpots, k)); else go(a, 'cell' + a.cell, a.home); }

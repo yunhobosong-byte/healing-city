@@ -1877,6 +1877,21 @@ window.HC = window.HC || {};
     B.add(HC.geo.cyl, M.offwhite, -885, 22, 70, 0, 6, 44, 6); B.add(new T.CylinderGeometry(6, 4.5, 6, 12), FA.glassDark.m, -885, 47, 70, 0, 1, 1, 1);
     B.add(HC.geo.cyl, M.white, -885, 50.5, 70, 0, 13, 1, 13); D.add(HC.geo.sphere, M.redLight, -885, 53, 70, 0, 0.8, 0.8, 0.8);
     C.add(-888, -882, 0, 50, 67, 73);
+    // 전용기 격납고 (관제탑 북쪽, 서쪽으로 열린 큰 창고) — 전용기는 js/jet.js
+    {
+      const hx0 = -903, hx1 = -858, hz0 = 128, hz1 = 192, hh = 13;
+      B.add(quadGeo(72 / 8, 80 / 8), M.concrete, (hx1 - 72 + hx1) / 2 - 0, 0.036, (hz0 + hz1) / 2, 0, 72 + 0, 1, 80, NOSH);
+      const HM = HC.mat(0xcfd6dd, { metal: 0.4, rough: 0.6 }), HR = HC.mat(0x8a96a3, { metal: 0.5, rough: 0.5 });
+      for (const [z0, z1] of [[hz0, hz0 + 0.6], [hz1 - 0.6, hz1]]) { B.add(HC.geo.box, HM, (hx0 + hx1) / 2, hh / 2, (z0 + z1) / 2, 0, hx1 - hx0, hh, z1 - z0); C.add(hx0, hx1, 0, hh, z0, z1); }
+      B.add(HC.geo.box, HM, hx1 - 0.3, hh / 2, (hz0 + hz1) / 2, 0, 0.6, hh, hz1 - hz0); C.add(hx1 - 0.6, hx1, 0, hh, hz0, hz1);
+      B.add(HC.geo.box, HR, (hx0 + hx1) / 2, hh + 0.4, (hz0 + hz1) / 2, 0, hx1 - hx0 + 1, 0.8, hz1 - hz0 + 1); C.add(hx0, hx1, hh, hh + 0.8, hz0, hz1);
+      B.add(HC.geo.box, HM, hx0 + 0.3, hh - 1.2, (hz0 + hz1) / 2, 0, 0.6, 2.4, hz1 - hz0);
+      for (let k = 0; k < 4; k++) D.add(HC.geo.box, HC.mat(0xfff7e0, { emissive: 0xfff7e0, emissiveIntensity: 0.8 }), (hx0 + hx1) / 2, hh - 0.1, hz0 + 10 + k * 14, 0, 30, 0.1, 0.8);
+      for (const z of [146, 164, 182]) D.add(quadGeo(1, 1), M.paintY, -892, 0.05, z, 0, 30, 1, 0.3, NOSH);
+      sign('HARU JET 하루 전용기 격납고', { bg: '#0b3d91', fg: '#ffffff' }, hx0, hh - 1.2, (hz0 + hz1) / 2, -HP, 22, { board: false, off: 0.35 });
+      const hp = P('jethangar', '✈️ 전용기 격납고 (구매 · 관리)', hx0 - 3, 0, hz0 + 4, -HP, { slots: [{ x: -885, z: 146, rotY: -HP }, { x: -885, z: 164, rotY: -HP }, { x: -885, z: 182, rotY: -HP }], out: { x: hx0 - 6, z: hz0 + 4, rotY: -HP } }, 3, 'jethangar_1');
+      clearSpots.push([hp.x, hp.z, 4]); landmarks.push({ name: '전용기 격납고', x: hx0, z: (hz0 + hz1) / 2, prio: 3 });
+    }
     // 비행기
     const planeParts = (big) => {
       const s = big || 1;
