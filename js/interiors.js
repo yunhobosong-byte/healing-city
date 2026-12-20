@@ -263,70 +263,230 @@
     for (const z of [-2, 0.5, 3]) { c.deco(W / 2 - 0.25, 1.4, z, 0.05, 0.9, 0.6, 0xf8fafc); c.deco(W / 2 - 0.27, 1.4, z, 0.05, 0.4, 0.3, 0xdc2626); }
     c.plant(-W / 2 + 0.7, Dp / 2 - 1);
   } };
-  T.prison = { w: 30, d: 24, h: 3.6, name: '하루교도소', wall: 0xb8bcc2, ceil: 0xd4d4d8, floor: 'dark', build: (c) => {
-    const { W, D: Dp } = c;
+  // ---------------- 교도소 ----------------
+  // 일과표 (게임 분) — 시간마다 수감자·교도관이 그 방으로 이동
+  HC.PRISON_SCHED = [
+    [0, 390, 'sleep', '🌙 취침 (소등)'],
+    [390, 420, 'cell', '⏰ 기상 · 감방 점호'],
+    [420, 480, 'meal', '🍚 아침 식사'],
+    [480, 720, 'work', '🔨 오전 작업'],
+    [720, 780, 'meal', '🍱 점심 식사'],
+    [780, 900, 'yard', '🏀 운동 시간'],
+    [900, 1080, 'work', '🔨 오후 작업'],
+    [1080, 1140, 'meal', '🍲 저녁 식사'],
+    [1140, 1320, 'free', '📺 자유 시간'],
+    [1320, 1440, 'sleep', '🌙 취침 (소등)']
+  ];
+  HC.prisonPeriod = (min) => { min = ((min % 1440) + 1440) % 1440; for (let i = 0; i < HC.PRISON_SCHED.length; i++) { const p = HC.PRISON_SCHED[i]; if (min >= p[0] && min < p[1]) return { i, from: p[0], to: p[1], act: p[2], label: p[3] }; } return { i: 0, from: 0, to: 390, act: 'sleep', label: '🌙 취침' }; };
+  // 활동 → 있어야 할 구역
+  HC.PRISON_ZONE = { sleep: 'mycell', cell: 'mycell', meal: 'caf', work: 'work', yard: 'yard', free: null };
+  HC.PRISON_ZONE_NAME = { mycell: '내 감방(6번)', caf: '식당', work: '작업장', yard: '운동장', hall: '복도', lobby: '로비', tunnel: '땅굴' };
+  // 배치 (x -28~28, z -22~22) — 북쪽 z<-14 는 땅 (땅굴이 지나가는 곳)
+  const PR = { W: 56, D: 44, back: -14, cellZ: -9, cellW: 3.5, nCell: 8, my: 5, hallZ: -1.5, tunLen: 7.5, tunW: 1.3 };
+  PR.cellX = (i) => -28 + PR.cellW * (i + 0.5);
+  PR.tunX = PR.cellX(PR.my) + 0.85;
+  HC.PRISON = PR;
+  HC.prisonZoneOf = (x, z) => {
+    if (z < PR.back) return 'tunnel';
+    if (z < PR.cellZ && x < 0) { const i = Math.floor((x + 28) / PR.cellW); return i === PR.my ? 'mycell' : 'cell' + i; }
+    if (z < -5 && x >= 0) return 'work';
+    if (z > 2 && x < -2) return 'caf';
+    if (z > 2 && x > 8) return 'yard';
+    if (z > 2) return 'lobby';
+    return 'hall';
+  };
+  T.prison = { w: 56, d: 44, h: 3.6, name: '하루교도소', wall: 0xb8bcc2, ceil: 0xd4d4d8, floor: 'dark', build: (c) => {
+    const { H } = c;
     c.points = c.points.filter((p) => p.kind !== 'exit');
     const ORANGE = { top: 0xf97316, topStyle: 'shirt', bottom: 0xf97316, bottomStyle: 'pants', hat: null };
     const GUARD = { top: 0x334155, topStyle: 'shirt', bottom: 0x1f2937, bottomStyle: 'pants', hat: 0x1f2937, hatStyle: 'cap' };
-    const z0 = -Dp / 2, cz1 = z0 + 3.6;           // 감방 줄 (북쪽 벽)
-    // 감방 5칸 (x -15 ~ 0), 칸막이 + 앞 창살 (가운데 문 자리는 열려 있음)
-    for (let i = 0; i <= 5; i++) c.box(-W / 2 + i * 3, 0, (z0 + cz1) / 2, 0.2, 3.2, cz1 - z0, 0x9ca3af);
-    for (let i = 0; i < 5; i++) {
-      const x0 = -W / 2 + i * 3;
-      for (let k = 0; k < 9; k++) { const bx = x0 + 0.25 + k * 0.3; if (bx > x0 + 1.0 && bx < x0 + 2.0) continue; c.box(bx, 0, cz1, 0.05, 3.0, 0.05, 0x52525b); }
-      c.deco(x0 + 1.5, 2.95, cz1, 3, 0.1, 0.1, 0x52525b);
-      c.box(x0 + 0.6, 0, z0 + 1.2, 0.9, 0.5, 2.0, 0x64748b);           // 침대
-      c.deco(x0 + 0.6, 0.5, z0 + 1.2, 0.85, 0.12, 1.9, 0xe5e7eb);
-      c.deco(x0 + 2.5, 0, z0 + 0.4, 0.45, 0.45, 0.5, 0xf8fafc);          // 변기
-      if (i !== 2) c.clerk(x0 + 1.6, z0 + 2.2, Math.PI * (0.8 + c.rng() * 0.4), Object.assign(HC.randomLook(c.rng), ORANGE));
+    const WALL = 0xa8adb5, T2 = 0.25;
+    // 벽 도우미 (gaps: [[가운데, 폭]])
+    const cut = (a, b, gaps) => { let segs = [[a, b]]; for (const [g0, gw] of gaps || []) { const n = []; for (const [s0, s1] of segs) { const l = g0 - gw / 2, r = g0 + gw / 2; if (r <= s0 || l >= s1) n.push([s0, s1]); else { if (l > s0) n.push([s0, l]); if (r < s1) n.push([r, s1]); } } segs = n; } return segs; };
+    const wallH = (x0, x1, z, gaps, lintel) => { for (const [a, b] of cut(x0, x1, gaps)) c.box((a + b) / 2, 0, z, b - a, H, T2, WALL); for (const [g0, gw] of gaps || []) c.deco(g0, lintel || 2.5, z, gw, H - (lintel || 2.5), T2, WALL); };
+    const wallV = (z0, z1, x, gaps) => { for (const [a, b] of cut(z0, z1, gaps)) c.box(x, 0, (a + b) / 2, T2, H, b - a, WALL); for (const [g0, gw] of gaps || []) c.deco(x, 2.5, g0, T2, H - 2.5, gw, WALL); };
+    // ---- 감방동 (북서) ----
+    wallH(-28, 28, PR.back, [[PR.tunX, PR.tunW]], 1.9);       // 감방 뒷벽 = 땅과의 경계 (땅굴 자리만 비어 있음)
+    for (let i = 0; i <= PR.nCell; i++) c.box(-28 + i * PR.cellW, 0, (PR.back + PR.cellZ) / 2, 0.2, H, PR.cellZ - PR.back, 0x9ca3af);
+    const cellGap = (i) => PR.cellX(i) + 0.9;  // 창살 문 자리
+    PR.cellDoor = cellGap;
+    c.cellSpots = [];
+    for (let i = 0; i < PR.nCell; i++) {
+      const x0 = -28 + i * PR.cellW, cx = PR.cellX(i), gx = cellGap(i);
+      for (let k = 0; k < 11; k++) { const bx = x0 + 0.2 + k * 0.31; if (Math.abs(bx - gx) < 0.5) continue; c.box(bx, 0, PR.cellZ, 0.05, 3.2, 0.05, 0x52525b); }
+      c.deco(cx, 3.15, PR.cellZ, PR.cellW, 0.12, 0.12, 0x52525b);
+      c.box(cx - 1.05, 0, PR.back + 1.3, 0.95, 0.5, 2.1, 0x64748b);      // 침대
+      c.deco(cx - 1.05, 0.5, PR.back + 1.3, 0.9, 0.12, 2.0, i === PR.my ? 0xfef3c7 : 0xe5e7eb);
+      c.deco(cx + 1.35, 0, PR.cellZ - 0.5, 0.45, 0.45, 0.5, 0xf8fafc);     // 변기 (앞쪽)
+      c.sign(`${i + 1}`, gx, 3.0, PR.cellZ + 0.08, 0.5, 0.3, 0, '#334155');
+      c.cellSpots.push({ x: cx - 0.6, z: PR.back + 2.6, in: [gx, PR.cellZ - 1.2], out: [gx, PR.cellZ + 1.4] });
     }
-    const myX = -W / 2 + 2 * 3; // 내 감방 (3번)
-    c.sign('3번 감방', myX + 1.5, 3.25, cz1 + 0.05, 1.4, 0.3, Math.PI, '#334155');
-    c.pt('prisonbed', '🛏️ 잠자기 (다음 날 아침까지)', myX + 0.9, z0 + 1.2, {}, 1.2);
-    c.pt('prisondig', '🥄 숟가락으로 벽 파기 (교도관 몰래)', myX + 1.5, z0 + 0.5, {}, 1.0);
-    c.pt('prisoncal', '📅 출소일 확인', myX + 2.6, z0 + 1.6, {}, 0.8);
-    c.spawn = { x: myX + 1.5, z: z0 + 2.4, rotY: 0 };
-    c.digSpot = { x: myX + 1.5, z: z0 + 0.5 };
-    // 작업장 (북동)
-    for (let i = 0; i < 3; i++) c.table(3 + i * 4, z0 + 3, 2.4, 1.0, 0x78716c, [[0, 0.8]]);
-    for (let i = 0; i < 2; i++) c.clerk(3 + i * 4, z0 + 3.9, Math.PI, Object.assign(HC.randomLook(c.rng), ORANGE));
-    c.sign('작업장', 7, 2.9, z0 + 0.15, 2.4, 0.45, 0, '#334155');
-    c.pt('prisonwork', '🔨 교도 작업 (2시간 · 모범수 감형)', 11, z0 + 3.9, {}, 1.4);
-    // 식당 (남서)
-    c.counter(-9, Dp / 2 - 6.5, 5, 0, 0x9ca3af);
-    c.clerk(-9, Dp / 2 - 7.3, 0, Object.assign(HC.randomLook(c.rng), { top: 0xffffff, topStyle: 'shirt', bottom: 0x334155 }));
-    for (let i = 0; i < 3; i++) c.table(-12 + i * 3.4, Dp / 2 - 3, 2.2, 0.9, 0x94a3b8, [[0, -0.7], [0, 0.7]]);
-    c.sign('식당', -9, 2.9, Dp / 2 - 6.0, 2, 0.45, Math.PI, '#334155');
-    c.pt('prisonmeal', '🍽️ 배식 받기 (식사)', -9, Dp / 2 - 5.8, {}, 1.5);
-    // 운동장 (남동)
-    c.deco(10, 0.01, Dp / 2 - 4.5, 9, 0.02, 6, 0x4d7c0f);
-    c.box(7, 0, Dp / 2 - 4.5, 0.2, 2.6, 0.2, 0x52525b); c.box(13, 0, Dp / 2 - 4.5, 0.2, 2.6, 0.2, 0x52525b); c.deco(10, 2.5, Dp / 2 - 4.5, 6, 0.08, 0.08, 0x52525b);
-    c.pt('prisonyard', '🏋️ 운동하기 (1시간)', 10, Dp / 2 - 4.5, {}, 1.8);
-    // 출입문 · 교도관 데스크
-    c.counter(3, Dp / 2 - 2, 3, 0, 0x334155);
-    c.clerk(3, Dp / 2 - 1.2, Math.PI, Object.assign(HC.randomLook(c.rng), GUARD));
-    c.pt('prisonexit', '🔒 출입문 (출소일까지 잠김)', 0, Dp / 2 - 0.8, {}, 1.4);
-    // 순찰 교도관 2명: 감방 앞 복도 ↔ 식당/작업장 사이를 돈다
-    c.guards = [];
-    const routes = [
-      [[-14, z0 + 5], [-1, z0 + 5], [-1, 1], [-14, 1]],
-      [[14, 1], [1, 1], [1, z0 + 5.5], [14, z0 + 5.5]]
-    ];
-    routes.forEach((rt, gi) => {
-      const P = HC.makePerson(Object.assign(HC.randomLook(c.rng), GUARD));
-      P.root.position.set(rt[0][0], 0, rt[0][1]); c.group.add(P.root);
-      const gd = { P, rt, i: 1, wait: gi * 4, pos: P.root.position };
-      c.guards.push(gd);
-      c.anim.push((dt) => {
-        if (gd.wait > 0) { gd.wait -= dt; HC.animatePerson(P, dt, 0); return; }
-        const t = gd.rt[gd.i], dx = t[0] - P.root.position.x, dz = t[1] - P.root.position.z, d = Math.hypot(dx, dz);
-        if (d < 0.2) { gd.i = (gd.i + 1) % gd.rt.length; gd.wait = 1.5 + Math.random() * 2; return; }
-        const sp = 1.1 * dt;
-        P.root.position.x += dx / d * Math.min(sp, d); P.root.position.z += dz / d * Math.min(sp, d);
-        P.root.rotation.y = Math.atan2(dx, dz);
-        HC.animatePerson(P, dt, 1.1);
-      });
+    const myX = PR.cellX(PR.my);
+    const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.95), new THREE.MeshBasicMaterial({ map: HC.textTex('🌊 바다', { bg: '#0e7490', fg: '#fff', w: 256, h: 348 }) })); poster.position.set(PR.tunX, 1.15, PR.back + 0.15); c.group.add(poster); // 구멍을 가리는 포스터
+    c.pt('prisonbed', '🛏️ 잠자기 (자유 시간 · 밤에만)', myX - 1.05, PR.back + 1.3, {}, 1.2);
+    c.pt('prisoncal', '📅 일과표 · 출소일 확인', myX - 0.2, PR.cellZ - 0.8, {}, 0.8);
+    c.spawn = { x: myX - 0.2, z: PR.cellZ - 1.6, rotY: 0 };
+    c.mySpot = { x: myX - 0.4, z: PR.back + 2.6 };
+    // ---- 땅굴 (뒷벽 너머 흙 속) ----
+    const dirt = M(0x6b4a2f, { rough: 1 }), dirtDark = M(0x4a3220, { rough: 1 });
+    const tz0 = PR.back, L = PR.tunLen, tw = PR.tunW;
+    c.box(PR.tunX - tw / 2 - 0.2, 0, tz0 - L / 2 - 0.2, 0.4, 1.9, L + 0.4, dirt);
+    c.box(PR.tunX + tw / 2 + 0.2, 0, tz0 - L / 2 - 0.2, 0.4, 1.9, L + 0.4, dirt);
+    c.deco(PR.tunX, 1.9, tz0 - L / 2 - 0.2, tw + 0.8, 0.3, L + 0.4, dirtDark);
+    c.deco(PR.tunX, 0.005, tz0 - L / 2 - 0.2, tw, 0.02, L + 0.4, dirtDark);
+    for (let k = 1; k < 8; k++) c.deco(PR.tunX, 1.75, tz0 - k, tw, 0.15, 0.12, M(0x8b6b47)); // 버팀목
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.05, 1.9, 0.2), dirt); cap.position.set(PR.tunX, 0.95, tz0); c.group.add(cap);
+    const patch = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.02, 1.9, T2 + 0.02), M(WALL)); patch.position.set(PR.tunX, 0.95, tz0); c.group.add(patch);
+    const tunLamp = new THREE.PointLight(0xffb366, 0, 6, 1.6); c.scene.add(tunLamp);
+    const digPt = c.pt('prisondig', '🥄 숟가락으로 땅굴 파기', PR.tunX, tz0 + 0.6, {}, 1.0);
+    const ladder = []; for (let k = 0; k < 6; k++) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.05, 0.05), M(0x8b6b47)); ladder.push(r); r.visible = false; c.group.add(r); }
+    c.tunnel = { x: PR.tunX, z0: tz0, len: L, w: tw };
+    c.setTunnel = (m) => {
+      m = Math.max(0, Math.min(L, m || 0));
+      cap.position.z = tz0 - m - 0.1; patch.visible = m < 0.05; poster.visible = m < 0.05;
+      digPt.z = tz0 - m + 0.6; digPt.name = m >= L ? '🕳️ 끝까지 팠어요' : `🥄 숟가락으로 땅굴 파기 (${m.toFixed(1)} / ${L}m)`;
+      tunLamp.intensity = m > 0.5 ? 0.5 : 0; tunLamp.position.set(PR.tunX, 1.6, tz0 - m / 2);
+      for (let k = 0; k < ladder.length; k++) { ladder[k].visible = m >= L; ladder[k].position.set(PR.tunX, 0.3 + k * 0.32, tz0 - m + 0.05); }
+      for (let k = c.points.length - 1; k >= 0; k--) if (c.points[k].kind === 'prisontunnel') c.points.splice(k, 1); // 같은 배열을 유지 (interior.points 와 공유)
+      if (m >= L) c.points.push({ kind: 'prisontunnel', name: '🪜 사다리로 올라가 탈옥하기', x: PR.tunX, y: 0, z: tz0 - m + 0.7, r: 1.0, data: {} });
+    };
+    // ---- 작업장 (북동) ----
+    wallV(-14, -5, 0, []);
+    wallH(0, 28, -5, [[8, 2.4]]);
+    c.sign('🔨 작업장', 8, 2.9, -5 + 0.14, 2.6, 0.45, 0, '#334155');
+    c.workSpots = [];
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) {
+      const x = 6 + i * 6, z = -12 + r * 4.2;
+      c.table(x, z, 3.2, 1.1, 0x78716c); c.deco(x - 0.6, 0.75, z, 0.6, 0.25, 0.5, 0x1d4ed8); c.deco(x + 0.7, 0.75, z, 0.4, 0.4, 0.4, 0xa16207);
+      c.workSpots.push({ x: x - 0.5, z: z + 0.95, ry: Math.PI }, { x: x + 0.8, z: z + 0.95, ry: Math.PI });
+    }
+    c.pt('prisonwork', '🔨 교도 작업 (1시간 · 작업 시간에만)', 24, -6.6, {}, 1.4);
+    // ---- 식당 (남서, 따로 된 방) ----
+    wallH(-28, -2, 2, [[-14, 2.4]]); wallV(2, 22, -2, []);
+    c.sign('🍽️ 식당', -14, 2.9, 2 - 0.14, 2.4, 0.45, Math.PI, '#334155');
+    c.box(-24.5, 0, 12, 0.8, 1.0, 12, 0x9ca3af); c.deco(-24.5, 1.0, 12, 0.9, 0.05, 12.1, 0xe5e7eb);
+    for (let k = 0; k < 5; k++) c.deco(-24.5, 1.05, 7.5 + k * 2.2, 0.6, 0.12, 0.9, M(0xd1d5db, { metal: 0.7, rough: 0.3 }));
+    for (const z of [8, 13, 17]) c.clerk(-26.4, z, Math.PI / 2, Object.assign(HC.randomLook(c.rng), { top: 0xffffff, topStyle: 'shirt', bottom: 0x334155 }));
+    c.pt('prisonmeal', '🍽️ 배식 받기 (식사 시간에만)', -23.2, 12, {}, 1.8);
+    c.cafSpots = [];
+    for (const x of [-18, -11.5, -5.5]) for (const z of [8, 13.5, 19]) {
+      c.table(x, z, 3.6, 1.0, 0x94a3b8, [[-1, -0.75], [1, -0.75], [-1, 0.75], [1, 0.75]]);
+      c.cafSpots.push({ x: x - 1, z: z - 1.1, ry: 0 }, { x: x + 1, z: z + 1.1, ry: Math.PI });
+    }
+    // ---- 운동장 (남동, 하늘이 보이는 마당) ----
+    wallH(8, 28, 2, [[18, 2.4]]); wallV(2, 22, 8, []);
+    c.sign('🏀 운동장', 18, 2.9, 2 + 0.14, 2.4, 0.45, 0, '#334155');
+    c.deco(18, 0.01, 12, 20, 0.02, 20, M(0x6b8e3d, { rough: 1 }));
+    c.deco(22, 0.02, 12, 10, 0.02, 14, M(0x9a6b4a, { rough: 1 }));   // 농구 코트
+    const sky = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: 0x8ec5ff })); sky.rotation.x = Math.PI / 2; sky.position.set(18, H - 0.08, 12); c.group.add(sky);
+    for (const x of [8.2, 27.8]) for (let k = 0; k < 3; k++) c.deco(x, H - 0.4 + k * 0.12, 12, 0.05, 0.03, 20, 0x71717a); // 철조망
+    c.box(22, 0, 20.6, 0.15, 3.0, 0.15, 0x52525b); c.deco(22, 2.6, 20.3, 1.2, 0.8, 0.06, 0xffffff); c.deco(22, 2.4, 19.9, 0.5, 0.04, 0.5, 0xea580c);
+    c.box(11, 0, 6, 0.12, 2.4, 0.12, 0x52525b); c.box(13, 0, 6, 0.12, 2.4, 0.12, 0x52525b); c.deco(12, 2.3, 6, 2.1, 0.06, 0.06, 0x52525b);
+    for (const z of [9, 13, 17]) c.box(10, 0, z, 1.6, 0.45, 0.5, 0x78716c);
+    c.pt('prisonyard', '🏋️ 운동하기 (운동·자유 시간)', 12, 7, {}, 1.8);
+    c.yardSpots = []; for (let i = 0; i < 14; i++) c.yardSpots.push({ x: 12 + c.rng() * 14, z: 6 + c.rng() * 14 });
+    // ---- 복도 · 로비 ----
+    c.hallSpots = []; for (let i = 0; i < 10; i++) c.hallSpots.push({ x: -26 + c.rng() * 26, z: -4.2 + c.rng() * 5 });
+    c.screen(-22, 2.3, 1.85, 2.4, 1.3, Math.PI, '📺 하루 뉴스');
+    for (const x of [-25, -21, -17]) c.box(x, 0, -0.3, 1.6, 0.45, 0.5, 0x78716c);
+    c.counter(3, 15, 4, 0, 0x334155);
+    c.clerk(3, 15.8, Math.PI, Object.assign(HC.randomLook(c.rng), GUARD));
+    c.sign('하루교도소 · 보안과', 3, 2.9, 21.85, 3.6, 0.45, Math.PI, '#334155');
+    c.pt('prisonexit', '🔒 출입문 (출소일까지 잠김)', 0, 22 - 0.8, {}, 1.4);
+    // ---- 조명 (방마다) ----
+    const roomLights = [];
+    for (const [x, z, col] of [[-14, -7, 0xfff1dc], [14, -9.5, 0xfff7e6], [0, -1.5, 0xfff1dc], [-14, 13, 0xfff7e6], [18, 12, 0xffffff], [3, 12, 0xfff1dc]]) {
+      const L2 = new THREE.PointLight(col, 0.22, 22, 1.6); L2.position.set(x, H - 0.4, z); c.scene.add(L2); roomLights.push(L2);
+    }
+    const hemi2 = new THREE.HemisphereLight(0xffffff, 0x777777, 0); c.scene.add(hemi2);
+    c.scene.traverse((o) => { if (o.isHemisphereLight && o !== hemi2) o.intensity *= 0.6; if (o.isDirectionalLight) o.intensity *= 0.5; if (o.isPointLight && !roomLights.includes(o) && o !== tunLamp) o.intensity *= 0.4; });
+    // ---- 사람 이동 (일과표) ----
+    const portals = { work: { in: [8, -6.6], out: [8, -3.4] }, caf: { in: [-14, 3.4], out: [-14, 0.2] }, yard: { in: [18, 3.4], out: [18, 0.2] }, lobby: { in: [3, 3.4], out: [3, 0.2] } };
+    for (let i = 0; i < PR.nCell; i++) portals['cell' + i] = { in: c.cellSpots[i].in, out: c.cellSpots[i].out };
+    const route = (from, to, spot, pos) => {
+      const pts = [];
+      if (from !== to) {
+        const f = portals[from], t = portals[to];
+        let lx = pos.x;
+        if (f) { pts.push(f.in, f.out); lx = f.out[0]; }
+        pts.push([lx, PR.hallZ]);
+        if (t) pts.push([t.out[0], PR.hallZ], t.out, t.in);
+      }
+      pts.push([spot.x, spot.z]);
+      return pts;
+    };
+    const mover = (look, zone, spot) => {
+      const P = HC.makePerson(look); P.root.position.set(spot.x, 0, spot.z); c.group.add(P.root);
+      return { P, zone, spot, path: [], wait: 0, key: '' };
+    };
+    const go = (a, zone, spot) => { a.path = route(a.zone, zone, spot, a.P.root.position); a.zone = zone; a.spot = spot; };
+    const stepMover = (a, dt, sp) => {
+      if (a.wait > 0) { a.wait -= dt; HC.animatePerson(a.P, dt, 0); return false; }
+      const t = a.path[0];
+      if (!t) { if (a.spot.ry != null) a.P.root.rotation.y = a.spot.ry; HC.animatePerson(a.P, dt, 0); return true; }
+      const R = a.P.root.position, dx = t[0] - R.x, dz = t[1] - R.z, d = Math.hypot(dx, dz);
+      if (d < 0.15) { a.path.shift(); return false; }
+      const m = Math.min(sp * dt, d); R.x += dx / d * m; R.z += dz / d * m;
+      a.P.root.rotation.y = Math.atan2(dx, dz); HC.animatePerson(a.P, dt, sp);
+      return false;
+    };
+    const pick = (arr, i) => arr[i % arr.length];
+    // 수감자 12명 (내 감방 빼고 7칸에 나눠서)
+    const inmates = [];
+    for (let k = 0; k < 12; k++) {
+      let cell = k % (PR.nCell - 1); if (cell >= PR.my) cell++;
+      const cs = c.cellSpots[cell], home = { x: cs.x + (k >= 7 ? 1.1 : 0), z: cs.z - (k >= 7 ? 0.6 : 0) };
+      const a = mover(Object.assign(HC.randomLook(c.rng), ORANGE), 'cell' + cell, home);
+      a.home = home; a.cell = cell; a.n = k; inmates.push(a);
+    }
+    // 교도관: 0 = 감방 복도 순찰(항상), 1·2 = 일과 감독
+    const guards = [];
+    const gPatrol = [{ x: -27, z: -7.2 }, { x: -1.5, z: -7.2 }];
+    guards.push(Object.assign(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'hall', gPatrol[0]), { patrol: gPatrol, pi: 0 }));
+    guards.push(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'lobby', { x: 1.5, z: 14 }));
+    guards.push(mover(Object.assign(HC.randomLook(c.rng), GUARD), 'lobby', { x: 5, z: 14 }));
+    c.guards = guards;
+    const guardPost = {
+      meal: [['caf', { x: -14, z: 5.2, ry: Math.PI }], ['caf', { x: -4, z: 21, ry: Math.PI }]],
+      work: [['work', { x: 14, z: -6.4, ry: Math.PI }], ['work', { x: 26, z: -13, ry: -Math.PI / 4 }]],
+      yard: [['yard', { x: 18, z: 4.6, ry: 0 }], ['yard', { x: 26.5, z: 20, ry: Math.PI }]],
+      free: [['hall', { x: -6, z: -3, ry: 0 }], ['yard', { x: 18, z: 4.6, ry: 0 }]],
+      cell: [['hall', { x: -14, z: -4.5, ry: Math.PI }], ['lobby', { x: 1.5, z: 14, ry: 0 }]],
+      sleep: [['lobby', { x: 1.5, z: 14, ry: 0 }], ['lobby', { x: 5, z: 14, ry: 0 }]]
+    };
+    let lastKey = '', freeT = 0;
+    c.anim.push((dt) => {
+      const g = c.game, per = HC.prisonPeriod(g.clock.minute), key = per.i + ':' + g.clock.day;
+      if (key !== lastKey) {
+        lastKey = key;
+        inmates.forEach((a, k) => {
+          a.wait = (k % 6) * 0.7;
+          if (per.act === 'sleep' || per.act === 'cell') go(a, 'cell' + a.cell, a.home);
+          else if (per.act === 'meal') go(a, 'caf', pick(c.cafSpots, k * 2 + 1));
+          else if (per.act === 'work') go(a, 'work', pick(c.workSpots, k + 1));
+          else if (per.act === 'yard') go(a, 'yard', pick(c.yardSpots, k));
+          else { const r = k % 3; if (r === 0) go(a, 'yard', pick(c.yardSpots, k + 3)); else if (r === 1) go(a, 'hall', pick(c.hallSpots, k)); else go(a, 'cell' + a.cell, a.home); }
+        });
+        const posts = guardPost[per.act] || guardPost.free;
+        go(guards[1], posts[0][0], posts[0][1]); go(guards[2], posts[1][0], posts[1][1]);
+        // 소등: 방 불을 줄인다
+        const dark = per.act === 'sleep';
+        roomLights.forEach((L2, i) => { L2.intensity = dark ? (i === 0 ? 0.08 : 0.03) : 0.22; }); c.scene.traverse((o) => { if (o.isHemisphereLight && o !== hemi2) { if (o.userData.b == null) o.userData.b = o.intensity; o.intensity = o.userData.b * (dark ? 0.35 : 1); } });
+        sky.material.color.setHex(dark ? 0x0b1530 : 0x8ec5ff);
+      }
+      // 운동·자유 시간엔 운동장에서 어슬렁
+      freeT -= dt;
+      for (const a of inmates) {
+        const idle = stepMover(a, dt, 1.25);
+        if (idle && a.zone === 'yard' && Math.random() < dt * 0.15) go(a, 'yard', pick(c.yardSpots, Math.floor(Math.random() * 14)));
+      }
+      const gp = guards[0];
+      if (stepMover(gp, dt, 1.0)) { gp.pi = (gp.pi + 1) % gp.patrol.length; gp.path = [[gp.patrol[gp.pi].x, gp.patrol[gp.pi].z]]; gp.wait = 2 + Math.random() * 2; }
+      stepMover(guards[1], dt, 1.4); stepMover(guards[2], dt, 1.4);
     });
+    // 땅굴 상태 복원
+    const s = c.game.life && c.game.life.s;
+    c.setTunnel(s && s.prison ? (s.prison.tun || 0) : 0);
   } };
   T.adopt = { w: 18, d: 14, name: '동물 입양센터', wall: 0xfff7ed, build: (c) => {
     const { W, D: Dp } = c;

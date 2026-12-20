@@ -465,17 +465,32 @@
             g.ui.toast(`⚖️ 유치장에서 하루를 보내고 벌금 ${HC.won(fine)}을 냈어요`, 7);
             return;
           }
-          s.prison = { release: Math.round(this._now()) + days * 1440, days, dig: 0, mealAt: -1e9, caught: 0 };
+          s.prison = { release: Math.round(this._now()) + days * 1440, days, tun: 0, caught: 0, strikes: 0, perKey: '', rollAt: 0, rollDone: true, mealKey: '', nightKey: '' };
           g.enterInterior(pr);
-          g.ui.toast(`⚖️ 징역 ${days}일 선고! 벌금 ${HC.won(fine)}. 하루교도소 3번 감방에 수감됐어요 — 형기를 버티거나, 교도관 몰래 탈옥하세요`, 9);
+          g.ui.toast(`⚖️ 징역 ${days}일 선고! 벌금 ${HC.won(fine)}. 하루교도소 6번 감방에 수감됐어요 — 일과표대로 생활하며 버티거나, 교도관 몰래 땅굴을 파서 탈옥하세요`, 9);
         } finally { this._admitting = false; }
       }, '👮 재판 · 교도소로 이송 중…'), 900);
     }
     _now() { return this.g.clock.day * 1440 + this.g.clock.minute; }
     _prisonIn() { const it = this.g.interior; return it && it.type === 'prison' ? it : null; }
-    // 매 프레임: 출소 확인 · 무단 이탈 방지 · 땅굴
+    _per() { return HC.prisonPeriod(this.g.clock.minute); }
+    _zone() { return HC.prisonZoneOf(this.g.pos.x, this.g.pos.z); }
+    // 교도관이 다른 구역으로 데려감
+    _escort(zone, why) {
+      const it = this._prisonIn(); if (!it) return;
+      const sp = { mycell: it.ctx.mySpot, caf: { x: -14, z: 5 }, work: { x: 8, z: -8 }, yard: { x: 18, z: 5 } }[zone] || it.ctx.mySpot;
+      const P = this.s.prison;
+      P.strikes = (P.strikes || 0) + 1;
+      P.release = Math.min(this._now() + 7 * 1440, P.release + 120);
+      this.s.mood = Math.max(0, this.s.mood - 6);
+      this.g.ui.fade(() => { this.g.placeAt({ x: sp.x, z: sp.z, rotY: Math.PI }); }, '👮 교도관에게 끌려가는 중…');
+      this.g.ui.toast(`👮 ${why} — 교도관이 ${HC.PRISON_ZONE_NAME[zone]}(으)로 데려갔어요 · 벌점 (형기 +2시간)`, 6);
+      if (HC.sound) HC.sound.play('fail');
+    }
+    // 매 프레임: 출소 · 무단 이탈 · 일과 점호 · 야간 순찰 · 땅굴 벽
     _prisonUpdate() {
       const g = this.g, s = this.s, P = s.prison;
+      if (!!P !== !!this._uniform && g.life.applyOutfit) { this._uniform = !!P; g.life.applyOutfit(); } // 죄수복 입고 벗기
       if (!P) return;
       this.wanted = 0; this.crime = null;
       const it = this._prisonIn();
@@ -496,16 +511,61 @@
         g.ui.toast('👮 교도관에게 붙잡혀 감방으로 돌아왔어요', 4);
         return;
       }
-      if (P.dig >= 100 && it && !it.points.some((q) => q.kind === 'prisontunnel')) {
-        const ds = it.ctx.digSpot || { x: 0, z: 0 };
-        it.points.push({ kind: 'prisontunnel', name: '🕳️ 땅굴로 탈옥하기', x: ds.x, y: 0, z: ds.z, r: 1.1, data: {} });
+      if (!it) return;
+      const T = it.ctx.tunnel;
+      if (P.tun == null) { P.tun = T ? (P.dig || 0) / 100 * T.len : 0; if (it.ctx.setTunnel) it.ctx.setTunnel(P.tun); }
+      // 땅굴: 판 만큼만 들어갈 수 있음
+      if (T) {
+        const pos = g.pos;
+        if (Math.abs(pos.x - T.x) < T.w / 2 + 0.35 && pos.z < T.z0 + 0.35) {
+          pos.z = Math.max(pos.z, T.z0 - P.tun + 0.35);
+          if (pos.z < T.z0) pos.x = Math.max(T.x - T.w / 2 + 0.3, Math.min(T.x + T.w / 2 - 0.3, pos.x));
+        }
+      }
+      if (this._admitting) return;
+      const per = this._per(), key = g.clock.day + ':' + per.i, need = HC.PRISON_ZONE[per.act], zone = this._zone();
+      // 일과가 바뀌면 점호: 30분 안에 그 방으로
+      if (key !== P.perKey) {
+        const first = !P.perKey;
+        P.perKey = key; P.rollAt = this._now() + 30; P.rollDone = !need;
+        if (need && !first) g.ui.toast(`📋 ${per.label} — ${HC.PRISON_ZONE_NAME[need]}(으)로 가세요 (30분 안에 점호)`, 6);
+        else if (!need && !first) g.ui.toast(`📋 ${per.label} — 운동장·복도·감방 어디든 자유롭게`, 5);
+        if (HC.sound && !first) HC.sound.play('bell');
+        if (first) P.rollAt = this._now() + 45;
+      } else if (!P.rollDone && this._now() >= P.rollAt) {
+        P.rollDone = true;
+        if (zone !== need) {
+          if (zone === 'tunnel') { this._caught('점호에 나타나지 않아 땅굴이'); return; }
+          this._escort(need, `${per.label} 점호에 빠져서`);
+        } else g.ui.toast(`✅ ${per.label} 점호 통과`, 2);
+      }
+      // 소등 뒤 야간 순찰 점검 (23·1·3·5시)
+      if (per.act === 'sleep') {
+        const m = g.clock.minute;
+        for (const mark of [1380, 60, 180, 300]) {
+          if (m >= mark && m < mark + 20) {
+            const nk = g.clock.day + ':' + mark;
+            if (P.nightKey !== nk) {
+              P.nightKey = nk;
+              if (zone === 'tunnel') { this._caught('야간 순찰 때 침대가 비어 있어서 땅굴이'); return; }
+              if (zone !== 'mycell') this._escort('mycell', '소등 후 감방 밖을 돌아다녀서');
+              else g.ui.toast('🔦 교도관이 손전등으로 감방을 비추고 지나갔어요', 3);
+            }
+          }
+        }
       }
     }
+    _nextNightCheck() {
+      const m = this.g.clock.minute;
+      for (const mark of [60, 180, 300, 1380]) if (mark > m) return mark;
+      return 60;
+    }
     _left() { const m = Math.max(0, this.s.prison.release - this._now()); return `${Math.floor(m / 1440)}일 ${Math.floor(m % 1440 / 60)}시간`; }
-    // 교도관에게 보이는지 (9m 안, 시야 70° 안)
+    // 교도관에게 보이는지 (9m 안, 시야 70° 안) — 땅굴 깊이 들어가 있으면 안 보임
     _guardSees() {
       const it = this._prisonIn(); if (!it || !it.ctx.guards) return false;
       const P = this.g.pos;
+      if (it.ctx.tunnel && P.z < it.ctx.tunnel.z0 - 0.6) return false;
       for (const gd of it.ctx.guards) {
         const R = gd.P.root, dx = P.x - R.position.x, dz = P.z - R.position.z, d = Math.hypot(dx, dz);
         if (d > 9) continue;
@@ -515,13 +575,36 @@
       return false;
     }
     _caught(what) {
-      const s = this.s, P = s.prison;
-      P.dig = 0; P.caught++;
+      const s = this.s, P = s.prison, g = this.g;
+      P.tun = 0; P.dig = 0; P.caught++;
       P.release = Math.min(this._now() + 7 * 1440, P.release + 1440);
-      const it = this._prisonIn(); if (it) it.points = it.points.filter((q) => q.kind !== 'prisontunnel');
+      const it = this._prisonIn();
+      if (it) {
+        if (it.ctx.setTunnel) it.ctx.setTunnel(0);
+        if (this._zone() === 'tunnel' || this._zone() === 'mycell') g.placeAt({ x: it.ctx.mySpot.x, z: it.ctx.mySpot.z, rotY: Math.PI });
+      }
       s.mood = Math.max(0, s.mood - 10);
-      this.g.ui.toast(`🚨 ${what} 교도관에게 들켰어요! 파던 구멍을 메웠고 형기 +1일 (남은 형기 ${this._left()})`, 7);
+      g.ui.toast(`🚨 ${what} 들켰어요! 땅굴을 시멘트로 메웠고 형기 +1일 (남은 형기 ${this._left()})`, 7);
       if (HC.sound) HC.sound.play('fail');
+    }
+    // 한 번 E = 숟가락으로 조금 파기
+    dig() {
+      const g = this.g, s = this.s, P = s.prison, it = this._prisonIn();
+      if (!P || !it || !it.ctx.tunnel) return;
+      const T = it.ctx.tunnel;
+      if (P.tun >= T.len) { g.ui.toast('🕳️ 끝까지 팠어요! 사다리로 올라가 탈옥하세요', 3); return; }
+      const now = performance.now();
+      if (now - (this._digT || 0) < 700) return;
+      this._digT = now;
+      if (this._guardSees()) { this._caught('땅을 파다가 교도관에게'); return; }
+      if (s.energy < 3) { g.ui.toast('😮‍💨 너무 지쳐서 못 파겠어요. 좀 자고 오세요', 3); return; }
+      P.tun = Math.min(T.len, +(P.tun + 0.3).toFixed(2));
+      s.energy = Math.max(0, s.energy - 1.2); s.hunger = Math.max(0, s.hunger - 0.3);
+      g.clock.advance(4, (d) => g.life.onNewDay(d));
+      it.ctx.setTunnel(P.tun);
+      if (HC.sound) HC.sound.play('dig');
+      if (P.tun >= T.len) { g.ui.toast('🕳️ 담장 밖 땅 밑까지 뚫었어요! 사다리로 올라가 탈옥하세요', 6); if (HC.sound) HC.sound.play('success'); }
+      else g.ui.toast(`🥄 사각사각… 땅굴 ${P.tun.toFixed(1)} / ${T.len}m`, 1.2);
     }
     escape() {
       const g = this.g, s = this.s;
@@ -671,7 +754,16 @@
       const inj = HC.$('h-injury');
       if (inj) { inj.textContent = s.injury ? `${INJ[s.injury.type].emoji} ${INJ[s.injury.type].name}${s.injury.cast ? ' · 깁스' : ''}` : ''; inj.classList.toggle('hidden', !s.injury); }
       const w = HC.$('h-wanted');
-      if (w && s.prison) { w.classList.remove('hidden'); w.textContent = `⛓️ 수감 중 · 출소까지 ${this._left()}${s.prison.dig ? ` · 땅굴 ${Math.round(s.prison.dig)}%` : ''}`; }
+      if (w && s.prison) {
+        w.classList.remove('hidden');
+        const per = this._per(), need = HC.PRISON_ZONE[per.act], P = s.prison, it = this._prisonIn();
+        const T = it && it.ctx.tunnel;
+        let t = `⛓️ 출소까지 ${this._left()} · 📋 ${per.label}${need ? ` → ${HC.PRISON_ZONE_NAME[need]}` : ''}`;
+        if (need && !P.rollDone && P.rollAt > this._now()) t += ` (점호 ${Math.ceil(P.rollAt - this._now())}분 뒤)`;
+        if (per.act === 'sleep') { const nx = this._nextNightCheck(); t += ` · 🔦 다음 순찰 ${String(Math.floor(nx / 60)).padStart(2, '0')}:00`; }
+        if (T && P.tun > 0) t += ` · 🕳️ 땅굴 ${P.tun.toFixed(1)}/${T.len}m`;
+        w.textContent = t;
+      }
       else if (w) {
         const on = this.wanted > 0 || !!this.crime;
         w.classList.toggle('hidden', !on);
@@ -764,63 +856,69 @@
   // ---------------- 교도소 생활 ----------------
   const PS = (life) => life.g.danger;
   S.prisonexit = function () { const D2 = PS(this); if (this.s.prison) this.g.ui.toast(`🔒 출입문이 잠겨 있어요. 출소까지 ${D2._left()}`, 3); };
+  const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
   S.prisoncal = function () {
     const D2 = PS(this), P = this.s.prison; if (!P) return;
     const r = P.release, day = Math.floor(r / 1440), mm = r % 1440;
-    this.g.ui.toast(`📅 형량 ${P.days}일${P.caught ? ` (+${P.caught}일)` : ''} · 출소: ${day + 1}일째 ${String(Math.floor(mm / 60)).padStart(2, '0')}:${String(Math.floor(mm % 60)).padStart(2, '0')} · 남은 형기 ${D2._left()}`, 6);
+    const rows = HC.PRISON_SCHED.filter((x) => x[0] !== 0).map((x) => `${hm(x[0])} ${x[3]}`).join('<br>');
+    const html = `<div style="line-height:1.7">⚖️ 형량 ${P.days}일${P.caught ? ` (+${P.caught}일 땅굴 적발)` : ''}${P.strikes ? ` · 벌점 ${P.strikes}회` : ''}<br>🔓 출소: <b>${day + 1}일째 ${hm(mm)}</b> · 남은 형기 ${D2._left()}<br><br><b>📋 일과표</b><br>${rows}<br><br>🔦 소등 뒤 야간 순찰: 23시 · 1시 · 3시 · 5시</div>`;
+    this.g.ui.open({ id: 'prisoncal', title: '📅 하루교도소 일과표', render(bd) { bd.innerHTML = html; } });
   };
   S.prisonbed = function () {
     const g = this.g, s = this.s; if (!s.prison) return;
-    const m = g.clock.minute, wake = 7 * 60;
+    const act = PS(this)._per().act;
+    if (act !== 'sleep' && act !== 'free' && act !== 'cell') { g.ui.toast('🛏️ 일과 시간엔 잘 수 없어요 (자유 시간·밤에만)', 3); return; }
+    const m = g.clock.minute, wake = 390;
     const mins = Math.min(((wake - m) + 1440) % 1440 || 1440, Math.max(30, s.prison.release - PS(this)._now()));
     g.ui.fade(() => {
       g.clock.advance(mins, (d) => this.onNewDay(d));
       s.energy = Math.min(100, s.energy + mins / 6); s.hunger = Math.max(0, s.hunger - mins / 40); s.thirst = Math.max(0, s.thirst - mins / 35);
+      if (s.prison) s.prison.nightKey = g.clock.day + ':300';
       g.ui.toast(`🛏️ 딱딱한 침대에서 잤어요 (${Math.round(mins / 60)}시간) · 남은 형기 ${s.prison ? PS(this)._left() : '0'}`, 4);
     }, '💤 감방에서 자는 중…');
   };
   S.prisonmeal = function () {
     const g = this.g, s = this.s, P = s.prison; if (!P) return;
-    const now = PS(this)._now();
-    if (now - P.mealAt < 240) { g.ui.toast(`🍽️ 다음 배식은 ${Math.ceil((240 - (now - P.mealAt)) / 60)}시간 뒤예요`, 3); return; }
-    P.mealAt = now;
-    s.hunger = Math.min(100, s.hunger + 45); s.thirst = Math.min(100, s.thirst + 35); s.mood = Math.max(0, s.mood - 1);
+    const per = PS(this)._per();
+    if (per.act !== 'meal') { g.ui.toast('🍽️ 배식 시간이 아니에요 (아침 7시 · 점심 12시 · 저녁 18시)', 3); return; }
+    const key = g.clock.day + ':' + per.i;
+    if (P.mealKey === key) { g.ui.toast('🍽️ 이번 끼니는 이미 받았어요', 2); return; }
+    P.mealKey = key;
+    s.hunger = Math.min(100, s.hunger + 45); s.thirst = Math.min(100, s.thirst + 35);
     if (HC.sound) HC.sound.play('eat');
-    g.ui.toast('🍽️ 콩밥 · 김치 · 국을 먹었어요', 3);
+    const menu = ['콩밥 · 김치 · 된장국', '잡곡밥 · 제육볶음 · 미역국', '보리밥 · 계란말이 · 콩나물국', '카레라이스 · 단무지 · 우유'][(g.clock.day + per.i) % 4];
+    g.ui.toast(`🍽️ ${menu}을 먹었어요`, 3);
   };
   S.prisonwork = function () {
     const g = this.g, s = this.s, P = s.prison; if (!P) return;
-    if (s.energy < 15) { g.ui.toast('너무 피곤해요. 먼저 자고 오세요', 3); return; }
+    if (PS(this)._per().act !== 'work') { g.ui.toast('🔨 지금은 작업 시간이 아니에요 (8~12시 · 15~18시)', 3); return; }
+    if (s.energy < 10) { g.ui.toast('너무 피곤해요. 먼저 자고 오세요', 3); return; }
     g.ui.fade(() => {
-      g.clock.advance(120, (d) => this.onNewDay(d));
-      if (s.prison) s.prison.release -= 180; // 모범수 감형 3시간
-      s.energy = Math.max(0, s.energy - 15); s.hunger = Math.max(0, s.hunger - 8);
-      this.earn ? this.earn(8000, '교도 작업 작업장려금') : (s.money += 8000);
-      g.ui.toast(`🔨 2시간 작업했어요 · 작업장려금 ${HC.won(8000)} · 모범수 감형 3시간 · 남은 형기 ${s.prison ? PS(this)._left() : '0'}`, 5);
+      g.clock.advance(60, (d) => this.onNewDay(d));
+      if (s.prison) s.prison.release -= 90; // 모범수 감형 1시간 30분
+      s.energy = Math.max(0, s.energy - 8); s.hunger = Math.max(0, s.hunger - 4);
+      this.earn ? this.earn(4000, '교도 작업 작업장려금') : (s.money += 4000);
+      g.ui.toast(`🔨 1시간 작업했어요 · 작업장려금 ${HC.won(4000)} · 모범수 감형 1시간 30분 · 남은 형기 ${s.prison ? PS(this)._left() : '0'}`, 5);
     }, '🔨 작업장에서 일하는 중…');
   };
   S.prisonyard = function () {
     const g = this.g, s = this.s; if (!s.prison) return;
+    const act = PS(this)._per().act;
+    if (act !== 'yard' && act !== 'free') { g.ui.toast('🏀 운동장은 운동 시간(13~15시)·자유 시간(19~22시)에만 써요', 3); return; }
     g.ui.fade(() => {
-      g.clock.advance(60, (d) => this.onNewDay(d));
-      this.addSkill('fitness', 0.6); s.mood = Math.min(100, s.mood + 5); s.energy = Math.max(0, s.energy - 10);
-      g.ui.toast('🏋️ 운동장에서 1시간 운동했어요', 3);
+      g.clock.advance(30, (d) => this.onNewDay(d));
+      this.addSkill('fitness', 0.4); s.mood = Math.min(100, s.mood + 4); s.energy = Math.max(0, s.energy - 6);
+      g.ui.toast('🏋️ 30분 동안 턱걸이·농구를 했어요', 3);
     }, '🏋️ 운동 중…');
   };
-  S.prisondig = function () {
-    const g = this.g, s = this.s, P = s.prison, D2 = PS(this); if (!P) return;
-    if (P.dig >= 100) { g.ui.toast('🕳️ 땅굴이 뚫렸어요! 구멍 앞에서 E — 탈옥', 3); return; }
-    if (D2._guardSees()) { D2._caught('벽을 파다가'); return; }
-    g.ui.fade(() => {
-      g.clock.advance(60, (d) => this.onNewDay(d));
-      // 파는 동안(1시간) 순찰이 지나가면 들킬 수 있음: 밤(22~6시)엔 덜 위험
-      const night = g.clock.minute >= 22 * 60 || g.clock.minute < 6 * 60;
-      if (Math.random() < (night ? 0.08 : 0.22)) { D2._caught('벽을 파던 소리에'); return; }
-      P.dig = Math.min(100, P.dig + 12.5);
-      s.energy = Math.max(0, s.energy - 6);
-      g.ui.toast(P.dig >= 100 ? '🕳️ 땅굴이 담장 밖까지 뚫렸어요! 구멍 앞에서 E 로 탈옥하세요' : `🥄 벽을 몰래 팠어요 · 땅굴 ${P.dig}% (밤에 파면 덜 들켜요)`, 4);
-    }, '🥄 숟가락으로 벽을 파는 중…');
+  // 수감 중엔 주황색 죄수복
+  const _ao = LP.applyOutfit;
+  LP.applyOutfit = function () {
+    if (!this.s || !this.s.prison) return _ao.call(this);
+    const lk = Object.assign({}, HC.DEFAULT_LOOK, this.s.look || {}, { top: 0xf97316, topStyle: 'shirt', bottom: 0xf97316, bottomStyle: 'pants', outer: null, hat: null, scarf: null, shoes: 0xe5e7eb });
+    if (this.g.player) this.g.player.setLook(lk);
   };
+  S.prisondig = function () { if (this.s.prison) PS(this).dig(); };
   S.prisontunnel = function () { if (this.s.prison) PS(this).escape(); };
   // 교도소는 밖에서 못 들어감 (면회 X)
   const _ce = LP.canEnter;
