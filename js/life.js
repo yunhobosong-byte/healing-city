@@ -44,7 +44,7 @@
         stocks: {}, market: null, econ: null,
         bag: [{ id: this._firstItem(['water_500', 'water']), n: 2 }, { id: this._firstItem(['tri_kimbap_tuna', 'kimbap']), n: 1 },
           { id: (d.items || {}).m4a1 ? 'm4a1' : null, n: 1 }, { id: (d.items || {}).ammo_556 ? 'ammo_556' : null, n: 180 }].filter((x) => x.id), // 소총 + 탄약 (js/gun.js)
-        gunMag: 30,
+        gunMags: { m4a1: 30 },
         bagCap: 12, fridge: [], storage: [], portions: {},
         // 내부 id 는 'start_oneroom' 유지 (interiors · phone · services2 가 참조), 이름·월세·보증금은 data.homes.home_start
         homes: [{ id: 'start_oneroom', dataId: 'home_start', kind: H.kind || 'oneroom', name: H.name, rent: H.rentMonthly || 0, deposit: H.deposit || 0, owned: false, point: null }],
@@ -234,10 +234,10 @@
               u.onclick = () => { if (this.takeBag(x.id)) { this.useItem(x.id); ui.toast(`${d.emoji || ''} ${d.name} ${d.use.hunger ? '먹었어요' : d.use.thirst ? '마셨어요' : '사용했어요'}`); p.refresh(); } };
               row.appendChild(u);
             }
-            if (d.gun && HC.Gun) { // 소총 꺼내기/넣기 (js/gun.js)
-              const gun = HC.Gun.of(this.g);
-              const q = el('button', 'btn small primary', gun.equipped ? '넣기' : '꺼내기');
-              q.onclick = () => { ui.closeAll(); gun.toggle(); };
+            if (d.gun && HC.Gun) { // 총 꺼내기/넣기 (js/gun.js)
+              const gun = HC.Gun.of(this.g), on = gun.equipped && gun.item === x.id;
+              const q = el('button', 'btn small primary', on ? '넣기' : '꺼내기');
+              q.onclick = () => { ui.closeAll(); gun.toggleItem(x.id); };
               row.appendChild(q);
             }
             if (d.learn) {

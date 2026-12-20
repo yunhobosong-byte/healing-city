@@ -243,6 +243,91 @@
     c.pt('military', '🪖 행정반 (탄약 보급 · 사격 훈련 · 체력 단련)', 0, Dp / 2 - 3, {}, 1.8);
     c.jobDesk(W / 2 - 1, Dp / 2 - 3, 'military');
   } };
+  // 교도소: 감방 · 식당 · 작업장 · 운동장 · 순찰하는 교도관. 출입문은 출소일까지 잠김
+  T.gunshop = { w: 16, d: 14, name: '하루 총포사', wall: 0x3f3f46, ceil: 0x27272a, floor: 'dark', build: (c) => {
+    const { W, D: Dp } = c;
+    c.sign('🔫 하루 총포사 · HARU ARMS', 0, 2.7, -Dp / 2 + 0.12, 7, 0.8, 0, '#7f1d1d');
+    // 뒷벽 총기 거치대
+    c.deco(0, 1.6, -Dp / 2 + 0.15, 12, 1.8, 0.1, 0x52525b);
+    for (let k = 0; k < 9; k++) { const x = -5.6 + k * 1.4; c.deco(x, 1.25 + (k % 2) * 0.55, -Dp / 2 + 0.25, 1.1, 0.07, 0.05, 0x18181b); c.deco(x - 0.35, 1.18 + (k % 2) * 0.55, -Dp / 2 + 0.25, 0.25, 0.14, 0.05, 0x3f2a1a); }
+    // 유리 진열대 + 카운터
+    c.counter(0, -Dp / 2 + 2.6, 8, 0, 0x27272a);
+    for (const x of [-2.6, 0, 2.6]) c.deco(x, 1.05, -Dp / 2 + 2.6, 2.2, 0.03, 0.7, M(0xbfdbfe, { metal: 0.1, rough: 0.05, transparent: true, opacity: 0.35 }));
+    c.clerk(0, -Dp / 2 + 1.7, 0, { top: 0x1f2937 });
+    c.pt('gunshop', '🔫 총기 · 탄약 사기', 0, -Dp / 2 + 3.6, {}, 2.2);
+    // 탄약 선반
+    for (const z of [-1, 1.5]) { c.deco(-W / 2 + 0.5, 0.9, z, 0.6, 1.8, 2, 0x44403c); for (let r = 0; r < 3; r++) c.deco(-W / 2 + 0.55, 0.45 + r * 0.55, z, 0.45, 0.18, 1.8, [0x65a30d, 0xb45309, 0x1d4ed8][r]); }
+    c.pt('gunshop', '🧰 탄약 선반', -W / 2 + 1.6, 0.2, { tab: 'ammo' }, 1.8);
+    // 사격장 (오른쪽)
+    c.deco(W / 2 - 3, 1.4, 0, 0.1, 2.8, Dp - 4, M(0x94a3b8, { transparent: true, opacity: 0.4 }));
+    for (const z of [-2, 0.5, 3]) { c.deco(W / 2 - 0.25, 1.4, z, 0.05, 0.9, 0.6, 0xf8fafc); c.deco(W / 2 - 0.27, 1.4, z, 0.05, 0.4, 0.3, 0xdc2626); }
+    c.plant(-W / 2 + 0.7, Dp / 2 - 1);
+  } };
+  T.prison = { w: 30, d: 24, h: 3.6, name: '하루교도소', wall: 0xb8bcc2, ceil: 0xd4d4d8, floor: 'dark', build: (c) => {
+    const { W, D: Dp } = c;
+    c.points = c.points.filter((p) => p.kind !== 'exit');
+    const ORANGE = { top: 0xf97316, topStyle: 'shirt', bottom: 0xf97316, bottomStyle: 'pants', hat: null };
+    const GUARD = { top: 0x334155, topStyle: 'shirt', bottom: 0x1f2937, bottomStyle: 'pants', hat: 0x1f2937, hatStyle: 'cap' };
+    const z0 = -Dp / 2, cz1 = z0 + 3.6;           // 감방 줄 (북쪽 벽)
+    // 감방 5칸 (x -15 ~ 0), 칸막이 + 앞 창살 (가운데 문 자리는 열려 있음)
+    for (let i = 0; i <= 5; i++) c.box(-W / 2 + i * 3, 0, (z0 + cz1) / 2, 0.2, 3.2, cz1 - z0, 0x9ca3af);
+    for (let i = 0; i < 5; i++) {
+      const x0 = -W / 2 + i * 3;
+      for (let k = 0; k < 9; k++) { const bx = x0 + 0.25 + k * 0.3; if (bx > x0 + 1.0 && bx < x0 + 2.0) continue; c.box(bx, 0, cz1, 0.05, 3.0, 0.05, 0x52525b); }
+      c.deco(x0 + 1.5, 2.95, cz1, 3, 0.1, 0.1, 0x52525b);
+      c.box(x0 + 0.6, 0, z0 + 1.2, 0.9, 0.5, 2.0, 0x64748b);           // 침대
+      c.deco(x0 + 0.6, 0.5, z0 + 1.2, 0.85, 0.12, 1.9, 0xe5e7eb);
+      c.deco(x0 + 2.5, 0, z0 + 0.4, 0.45, 0.45, 0.5, 0xf8fafc);          // 변기
+      if (i !== 2) c.clerk(x0 + 1.6, z0 + 2.2, Math.PI * (0.8 + c.rng() * 0.4), Object.assign(HC.randomLook(c.rng), ORANGE));
+    }
+    const myX = -W / 2 + 2 * 3; // 내 감방 (3번)
+    c.sign('3번 감방', myX + 1.5, 3.25, cz1 + 0.05, 1.4, 0.3, Math.PI, '#334155');
+    c.pt('prisonbed', '🛏️ 잠자기 (다음 날 아침까지)', myX + 0.9, z0 + 1.2, {}, 1.2);
+    c.pt('prisondig', '🥄 숟가락으로 벽 파기 (교도관 몰래)', myX + 1.5, z0 + 0.5, {}, 1.0);
+    c.pt('prisoncal', '📅 출소일 확인', myX + 2.6, z0 + 1.6, {}, 0.8);
+    c.spawn = { x: myX + 1.5, z: z0 + 2.4, rotY: 0 };
+    c.digSpot = { x: myX + 1.5, z: z0 + 0.5 };
+    // 작업장 (북동)
+    for (let i = 0; i < 3; i++) c.table(3 + i * 4, z0 + 3, 2.4, 1.0, 0x78716c, [[0, 0.8]]);
+    for (let i = 0; i < 2; i++) c.clerk(3 + i * 4, z0 + 3.9, Math.PI, Object.assign(HC.randomLook(c.rng), ORANGE));
+    c.sign('작업장', 7, 2.9, z0 + 0.15, 2.4, 0.45, 0, '#334155');
+    c.pt('prisonwork', '🔨 교도 작업 (2시간 · 모범수 감형)', 11, z0 + 3.9, {}, 1.4);
+    // 식당 (남서)
+    c.counter(-9, Dp / 2 - 6.5, 5, 0, 0x9ca3af);
+    c.clerk(-9, Dp / 2 - 7.3, 0, Object.assign(HC.randomLook(c.rng), { top: 0xffffff, topStyle: 'shirt', bottom: 0x334155 }));
+    for (let i = 0; i < 3; i++) c.table(-12 + i * 3.4, Dp / 2 - 3, 2.2, 0.9, 0x94a3b8, [[0, -0.7], [0, 0.7]]);
+    c.sign('식당', -9, 2.9, Dp / 2 - 6.0, 2, 0.45, Math.PI, '#334155');
+    c.pt('prisonmeal', '🍽️ 배식 받기 (식사)', -9, Dp / 2 - 5.8, {}, 1.5);
+    // 운동장 (남동)
+    c.deco(10, 0.01, Dp / 2 - 4.5, 9, 0.02, 6, 0x4d7c0f);
+    c.box(7, 0, Dp / 2 - 4.5, 0.2, 2.6, 0.2, 0x52525b); c.box(13, 0, Dp / 2 - 4.5, 0.2, 2.6, 0.2, 0x52525b); c.deco(10, 2.5, Dp / 2 - 4.5, 6, 0.08, 0.08, 0x52525b);
+    c.pt('prisonyard', '🏋️ 운동하기 (1시간)', 10, Dp / 2 - 4.5, {}, 1.8);
+    // 출입문 · 교도관 데스크
+    c.counter(3, Dp / 2 - 2, 3, 0, 0x334155);
+    c.clerk(3, Dp / 2 - 1.2, Math.PI, Object.assign(HC.randomLook(c.rng), GUARD));
+    c.pt('prisonexit', '🔒 출입문 (출소일까지 잠김)', 0, Dp / 2 - 0.8, {}, 1.4);
+    // 순찰 교도관 2명: 감방 앞 복도 ↔ 식당/작업장 사이를 돈다
+    c.guards = [];
+    const routes = [
+      [[-14, z0 + 5], [-1, z0 + 5], [-1, 1], [-14, 1]],
+      [[14, 1], [1, 1], [1, z0 + 5.5], [14, z0 + 5.5]]
+    ];
+    routes.forEach((rt, gi) => {
+      const P = HC.makePerson(Object.assign(HC.randomLook(c.rng), GUARD));
+      P.root.position.set(rt[0][0], 0, rt[0][1]); c.group.add(P.root);
+      const gd = { P, rt, i: 1, wait: gi * 4, pos: P.root.position };
+      c.guards.push(gd);
+      c.anim.push((dt) => {
+        if (gd.wait > 0) { gd.wait -= dt; HC.animatePerson(P, dt, 0); return; }
+        const t = gd.rt[gd.i], dx = t[0] - P.root.position.x, dz = t[1] - P.root.position.z, d = Math.hypot(dx, dz);
+        if (d < 0.2) { gd.i = (gd.i + 1) % gd.rt.length; gd.wait = 1.5 + Math.random() * 2; return; }
+        const sp = 1.1 * dt;
+        P.root.position.x += dx / d * Math.min(sp, d); P.root.position.z += dz / d * Math.min(sp, d);
+        P.root.rotation.y = Math.atan2(dx, dz);
+        HC.animatePerson(P, dt, 1.1);
+      });
+    });
+  } };
   T.adopt = { w: 18, d: 14, name: '동물 입양센터', wall: 0xfff7ed, build: (c) => {
     const { W, D: Dp } = c;
     const P = D().pets || {};
@@ -540,7 +625,7 @@
     const merged = c.B.finish();
     const it = {
       scene: c.scene, colliders: c.col, points: c.points, name: c.name, pointId: point.id, type: t, isHome: !!c.isHome, homeId: c.homeId, ctx: c,
-      spawn: { x: 0, y: 0, z: c.D / 2 - 1.3, rotY: Math.PI },
+      spawn: c.spawn ? Object.assign({ y: 0 }, c.spawn) : { x: 0, y: 0, z: c.D / 2 - 1.3, rotY: Math.PI },
       bounds: { x0: -c.W / 2 + 0.3, x1: c.W / 2 - 0.3, z0: -c.D / 2 + 0.3, z1: c.D / 2 - 0.3 },
       groundAt: () => 0,
       refreshPets: c.refreshPets,

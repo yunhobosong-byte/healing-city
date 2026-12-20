@@ -650,7 +650,7 @@ window.HC = window.HC || {};
     }
     Object.assign(PLAN, {
       '3,0': 'park', '3,1': 'hospital', '1,7': 'school', '2,6': 'library', '3,5': 'civic', '3,6': 'park', '4,5': 'mart',
-      '0,0': 'military', '3,8': 'motors', '2,7': 'fire', '0,6': 'adopt', '8,5': 'observatory', '7,3': 'cinema', '3,9': 'park', '8,6': 'casino', '5,8': 'park'
+      '0,0': 'military', '1,0': 'prison', '3,8': 'motors', '2,7': 'fire', '0,6': 'adopt', '8,5': 'observatory', '7,3': 'cinema', '3,9': 'park', '8,6': 'casino', '5,8': 'park'
     });
     const COMPANY = {
       '8,3': ['haneul_tech', '하늘테크', FA.glassBlue], '9,3': ['daon_bio', '다온바이오', FA.glassTeal], '8,4': ['blue_finance', '블루파이낸스', FA.glassDark],
@@ -966,7 +966,7 @@ window.HC = window.HC || {};
       } else centerParking(b, o.dMax + 3);
     }
     // ---- 시작 원룸 건물 ----
-    let SPAWN = null;
+    let SPAWN = null, PRISON_OUT = null;
     function oneroomBlock(b) {
       const I = b.in, x0 = I.x0 + 37, x1 = x0 + 14, z0 = I.z0, z1 = z0 + 16;
       b.reserve.push({ x0, x1: x1 + 9, z0, z1 });
@@ -1311,6 +1311,35 @@ window.HC = window.HC || {};
       clearSpots.push([p.x, p.z, 3], [(x0 + x1) / 2, I.z1 + 2, 18]); landmarks.push({ name: '하루소방서', x: p.x, z: p.z, prio: 3 });
       genericBlock(b, 'villa');
     }
+    // ---- 교도소 ----
+    function prisonBlock(b) {
+      const I = b.in, wallH = 5.5;
+      const wall = (x0, z0, x1, z1) => { D.add(HC.geo.box, M.concrete, (x0 + x1) / 2, SLAB + wallH / 2, (z0 + z1) / 2, 0, Math.max(0.6, x1 - x0), wallH, Math.max(0.6, z1 - z0)); C.add(Math.min(x0, x1) - 0.3, Math.max(x0, x1) + 0.3, 0, wallH + 0.5, Math.min(z0, z1) - 0.3, Math.max(z0, z1) + 0.3); };
+      const wx0 = I.x0 + 6, wx1 = I.x1 - 6, wz0 = I.z0 + 6, wz1 = I.z1 - 14;
+      wall(wx0, wz0, wx1, wz0); wall(wx0, wz0, wx0, wz1); wall(wx1, wz0, wx1, wz1); wall(wx0, wz1, wx1, wz1);
+      // 철조망 · 감시탑
+      for (const [x, z] of [[wx0, wz0], [wx1, wz0], [wx0, wz1], [wx1, wz1]]) {
+        D.add(HC.geo.box, M.concrete, x, SLAB + 5, z, 0, 2.6, 10, 2.6);
+        D.add(HC.geo.box, M.darkMetal, x, SLAB + 10.6, z, 0, 3.4, 1.4, 3.4);
+        C.add(x - 1.4, x + 1.4, 0, 11, z - 1.4, z + 1.4);
+      }
+      D.add(HC.geo.box, M.darkMetal, (wx0 + wx1) / 2, SLAB + wallH + 0.4, wz1, 0, wx1 - wx0, 0.8, 0.15);
+      // 본관 (담장 안) — 정문은 남쪽 담장에 붙어 있음
+      const bx0 = (wx0 + wx1) / 2 - 18, bx1 = (wx0 + wx1) / 2 + 18, bz1 = wz1 - 0.4, bz0 = bz1 - 20;
+      const H = building(bx0, bz0, bx1, bz1, SLAB + 4.5 + 2 * 3.6, FA.office, { ground: SF.light, gh: 4.5 });
+      const cxp = (wx0 + wx1) / 2;
+      // 정문 (담장 바깥쪽에서 들어가는 문)
+      D.add(HC.geo.box, M.darkMetal, cxp, SLAB + 2, wz1 + 0.35, 0, 5, 4, 0.2);
+      const p = door('prison', 'prison_1', '하루교도소', cxp, wz1 + 0.3, 0, {});
+      sign('하루교도소', { bg: '#334155', fg: '#ffffff' }, cxp, SLAB + 6.4, wz1 + 0.35, 0, 10, { back: true });
+      clearSpots.push([p.x, p.z, 5]); landmarks.push({ name: '하루교도소', x: p.x, z: p.z, prio: 3 });
+      // 총포사 (교도소 앞 오른쪽)
+      { const gx1 = I.x1 - 4, gx0 = gx1 - 16, gz1 = I.z1 - 1, gz0 = wz1 + 2;
+        building(gx0, gz0, gx1, gz1, SLAB + 4.4, FA.brick, { ground: SF.dark || SF.light, gh: 4.4 });
+        shop('gunshop', '하루 총포사', { fx: (gx0 + gx1) / 2, fz: gz1, rot: 0, w: 16 }, SLAB + 3.8, 8); }
+      // 탈옥 땅굴이 나오는 곳: 북쪽 담장 바깥
+      PRISON_OUT = { x: cxp + 8, z: I.z0 + 2.5 };
+    }
     // ---- 군부대 ----
     function militaryBlock(b) {
       const I = b.in, wallH = 2.6, gate = 12, MIL = { bg: '#3f4f2a', fg: '#f5f0d8', border: '#c9b458' };
@@ -1477,6 +1506,7 @@ window.HC = window.HC || {};
         case 'motors': motorsBlock(b); break;
         case 'fire': fireBlock(b); break;
         case 'military': militaryBlock(b); break;
+        case 'prison': prisonBlock(b); break;
         case 'adopt': adoptBlock(b); break;
         case 'observatory': observatoryBlock(b); break;
         case 'cinema': cinemaBlock(b); break;
@@ -2025,7 +2055,7 @@ window.HC = window.HC || {};
     signals.update(0);
     let clock = 0;
     const world = {
-      id: 'korea', rideCurves, group, colliders: C, groundAt, waterAt, signals,
+      id: 'korea', rideCurves, group, colliders: C, groundAt, waterAt, signals, prisonOut: PRISON_OUT,
       bounds: Object.assign({}, BOUNDS),
       spawn: SPAWN || { x: 0, y: SLAB, z: 0, rotY: 0 },
       points, roads, walks,
