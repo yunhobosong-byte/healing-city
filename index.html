@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>하루 시티 — 힐링 라이프</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="h-clock">
+    <div id="h-time">07:00</div>
+    <div id="h-date"></div>
+    <div id="h-place"></div>
+  </div>
+  <div id="h-money">0원</div>
+  <div id="h-needs">
+    <div class="need" data-k="hunger"><span>🍚</span><div class="bar"><i id="h-hunger"></i></div></div>
+    <div class="need" data-k="thirst"><span>💧</span><div class="bar"><i id="h-thirst"></i></div></div>
+    <div class="need" data-k="energy"><span>⚡</span><div class="bar"><i id="h-energy"></i></div></div>
+    <div class="need" data-k="mood"><span>😊</span><div class="bar"><i id="h-mood"></i></div></div>
+  </div>
+  <div id="h-job"></div>
+  <div id="h-vehicle" class="hidden"></div>
+  <div id="h-way" class="hidden"></div>
+  <div id="h-mini"><canvas id="minimap" width="200" height="200"></canvas><span class="mm-n">N</span></div>
+  <div id="h-keys">E 사용 · Tab 가방 · P 휴대폰 · M 지도 · F 차 · G 경적 · L 산책 · Esc 메뉴 · H 도움말</div>
+  <div id="crosshair"></div>
+</div>
+<div id="prompt" class="hidden"></div>
+<div id="fps-meter" class="hidden"></div>
+<div id="activity" class="hidden"></div>
+<div id="help" class="hidden">
+  <b>도움말</b><br>
+  WASD 걷기 · Shift 달리기 · Space 점프 · 마우스 둘러보기 · 휠/V 시점<br>
+  E: 문·가게·가구·놀이기구·버스 · F: 내 차/배 · L: 반려동물 산책<br>
+  Tab: 가방 · P: 휴대폰(주식·은행·배달·택시) · M: 지도<br>
+  집: 침대(잠) · 냉장고 · 요리 · 옷장 · TV · 컴퓨터 · 달력<br>
+  돈 벌기: 가게 안 "💼 알바" · 회사 안내데스크 · 주식 · 복권 · 카지노
+</div>
+<div id="toasts"></div>
+<div id="fade"></div>
+<div id="ui"></div>
+
+<!-- 타이틀 -->
+<div id="title" class="hidden">
+  <div class="t-box">
+    <div class="t-logo">하루 시티</div>
+    <div class="t-sub">HARU CITY · 일하고, 쉬고, 살아가는 힐링 라이프</div>
+    <button id="btn-continue" class="btn big primary hidden">이어하기</button>
+    <button id="btn-new" class="btn big">새로 시작</button>
+    <button id="btn-settings" class="btn">⚙️ 설정</button>
+    <div class="t-foot">원룸에서 5,000만 원으로 시작해요 · 하루 = 24분 · Esc 로 언제든 저장</div>
+  </div>
+</div>
+<!-- 캐릭터 만들기 -->
+<div id="creator" class="hidden">
+  <div class="cr-box">
+    <h2>나를 소개해요</h2>
+    <div class="cr-main">
+      <canvas id="cr-canvas"></canvas>
+      <div class="cr-side">
+        <label class="cr-name">이름 <input id="cr-name" maxlength="10" placeholder="이름을 입력하세요"></label>
+        <div id="cr-opts"></div>
+      </div>
+    </div>
+    <div class="btnrow"><button id="cr-back" class="btn">뒤로</button><button id="cr-start" class="btn big primary">하루 시티로 출발! 🏙️</button></div>
+  </div>
+</div>
+<div id="loading">하루 시티를 짓는 중…</div>
+
+<script src="js/lib/three.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/data.js"></script>
+<script src="js/sky.js"></script>
+<script src="js/actors.js"></script>
+<script src="js/city.js"></script>
+<script src="js/abroad.js"></script>
+<script src="js/interiors.js"></script>
+<script src="js/life.js"></script>
+<script src="js/services.js"></script>
+<script src="js/services2.js"></script>
+<script src="js/phone.js"></script>
+<script src="js/minigames.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
