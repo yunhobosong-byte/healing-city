@@ -15,9 +15,9 @@
 
   // ---------------- 기종 (가상의 회사 · 모델) ----------------
   const MODELS = {
-    hj7: { id: 'hj7', name: '하루에어 HJ-7', emoji: '🛩️', desc: '4인승 경량 비즈니스 제트 · 짧은 활주로에서도 이륙', price: 2800000000, vmax: 150, acc: 7, vr: 40, roll: 1.7, scale: 1, body: 0xffffff, stripe: 0x0b3d91, tail: 0x0b3d91, tripFee: 3000000, repair: 180000000, fuelRate: 1 },
-    sw9: { id: 'sw9', name: '스카이웨일 SW-9', emoji: '✈️', desc: '10인승 중형 장거리 제트 · 넓은 객실과 안정적인 비행', price: 6500000000, vmax: 190, acc: 8, vr: 46, roll: 1.4, scale: 1.25, body: 0xf8fafc, stripe: 0xb91c1c, tail: 0x7f1d1d, tripFee: 6000000, repair: 420000000, fuelRate: 0.8 },
-    x1: { id: 'x1', name: '오로라 X-1', emoji: '🚀', desc: '초고속 콘셉트 제트 · 최고 936km/h, 날렵한 선회', price: 19000000000, vmax: 260, acc: 11, vr: 50, roll: 2.2, scale: 1.05, body: 0x1f2937, stripe: 0xf59e0b, tail: 0xf59e0b, tripFee: 12000000, repair: 1100000000, fuelRate: 1.3 }
+    hj7: { id: 'hj7', name: '하루에어 HJ-7', emoji: '🛩️', desc: '4인승 경량 비즈니스 제트 · 짧은 활주로에서도 이륙', price: 500000000, vmax: 150, acc: 7, vr: 40, roll: 1.7, scale: 1, body: 0xffffff, stripe: 0x0b3d91, tail: 0x0b3d91, tripFee: 3000000, repair: 180000000, fuelRate: 1 },
+    sw9: { id: 'sw9', name: '스카이웨일 SW-9', emoji: '✈️', desc: '10인승 중형 장거리 제트 · 넓은 객실과 안정적인 비행', price: 1200000000, vmax: 190, acc: 8, vr: 46, roll: 1.4, scale: 1.25, body: 0xf8fafc, stripe: 0xb91c1c, tail: 0x7f1d1d, tripFee: 6000000, repair: 420000000, fuelRate: 0.8 },
+    x1: { id: 'x1', name: '오로라 X-1', emoji: '🚀', desc: '초고속 콘셉트 제트 · 최고 936km/h, 날렵한 선회', price: 3000000000, vmax: 260, acc: 11, vr: 50, roll: 2.2, scale: 1.05, body: 0x1f2937, stripe: 0xf59e0b, tail: 0xf59e0b, tripFee: 12000000, repair: 1100000000, fuelRate: 1.3 }
   };
   const FUEL_PRICE = 180000; // 연료 1% 당
 
