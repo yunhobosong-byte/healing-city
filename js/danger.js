@@ -521,7 +521,7 @@
         if (hit) {
           if (g.vehicle && g.vehicle.car) {
             const car = g.vehicle.car;
-            car.damage = Math.min(100, (car.damage || 0) + rand(3, 6));
+            HC.hurtCar(car, rand(3, 6));
             if (HC.sound) HC.sound.play('bump');
             if (car.damage >= 100) g.ui.toast('💥 차가 총에 맞아 고장났어요! 내려서(F) 도망치거나 자수하세요', 5);
           } else if (g.vehicle) { this.damage(rand(4, 8), '총상'); }
@@ -1001,7 +1001,7 @@
       if (Math.abs(lx) < 1.3 && Math.abs(lz) < hl) {
         dz(this).hitPerson(p, spd * 3.6, 'car');
         v.speed *= 0.6;
-        if (v.car) v.car.damage = Math.min(100, (v.car.damage || 0) + spd * 0.3);
+        if (v.car) HC.hurtCar(v.car, spd * 0.3);
       }
     }
   };
@@ -1211,7 +1211,7 @@
           const m = life.carMeshes.get(c.uid);
           const far = !m || !m.parent || Math.hypot(m.position.x - g.pos.x, m.position.z - g.pos.z) > 25;
           const cost = Math.round(((c.damage || 0) * 9000 + (far ? 120000 : 0)) / 1000) * 1000;
-          const row = HC.el('div', 'row', `<span>🚗 ${c.name} · 차 HP ${Math.round(100 - (c.damage || 0))}%${(c.damage || 0) >= 100 ? ' (고장)' : ''}</span><span class="dim">${far ? '견인 + ' : ''}수리 ${HC.won(cost)}</span>`);
+          const row = HC.el('div', 'row', `<span>🚗 ${c.name} · 차 HP ${HC.carHp(c)} / ${HC.carMaxHp(c)}${(c.damage || 0) >= 100 ? ' (고장)' : ''}</span><span class="dim">${far ? '견인 + ' : ''}수리 ${HC.won(cost)}</span>`);
           const go = HC.el('button', 'btn small primary', '맡기기');
           go.onclick = () => {
             if (!life.pay(cost, '차 수리')) return;

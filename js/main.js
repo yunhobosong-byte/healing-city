@@ -191,7 +191,8 @@
       switch (code) {
         case 'KeyV': this.firstPerson = !this.firstPerson; break;
         case 'KeyE': this.interact(); break;
-        case 'KeyF': this.toggleVehicle(); break;
+        case 'KeyF': if (this.vehicle && this.vehicle.kind === 'car' && Math.abs(this.vehicle.speed) > 4) break; // 달리는 중 F = 드리프트 (누르고 있는 동안)
+          this.toggleVehicle(); break;
         case 'KeyG': if (this.vehicle && HC.sound) HC.sound.play('horn'); break; // 경적
         case 'Tab': case 'KeyI': this.ui.openBag(); break;
         case 'KeyP': this.ui.openPhone(); break;
@@ -270,7 +271,7 @@
       this.vehicle = { kind: 'car', mesh: car.mesh, speed: 0, steer: 0, car };
       this.player.root.visible = false;
       this.yaw = car.mesh.rotation.y + Math.PI;
-      this.ui.toast(`${car.name} 운전 중 — W/S 가속·브레이크, A/D 방향, F 내리기`, 4);
+      this.ui.toast(`${car.name} 운전 중 — W/S 가속·브레이크, A/D 방향, 달리며 F 꾹 = 드리프트, 멈추고 F = 내리기`, 4);
     }
     enterBoat(mesh, data) {
       this.vehicle = { kind: 'boat', mesh, speed: 0, steer: 0, data };
@@ -365,7 +366,7 @@
       if (isCar && v.hitCar && !v.hitCar.mine) { other = Math.round((kmh * kmh * 45 + 50000) / 1000) * 1000; if (v.hitCar.v != null) v.hitCar.v = 0; }
       const total = cost + other, L = this.life, s = L.s;
       s.money -= total; s.stats.spent += total; L._log(-total, isCar ? '교통사고 수리비' : '차 수리비');
-      if (car) car.damage = Math.min(100, (car.damage || 0) + kmh * 0.6);
+      if (car) HC.hurtCar(car, kmh * 0.6);
       s.mood = Math.max(0, s.mood - Math.min(15, kmh / 5));
       this.ui.toast(`💥 쾅! ${Math.round(kmh)}km/h 충돌 — ${isCar ? `내 차 수리비 ${HC.won(cost)}${other ? ` + 상대 차 수리비 ${HC.won(other)}` : ''}` : `수리비 ${HC.won(cost)}`}`, 5);
       if (HC.sound) HC.sound.play('crash');
@@ -378,20 +379,33 @@
       if (car && car.fuel <= 0 && thr > 0) { thr = 0; if (!this._noFuelT || performance.now() - this._noFuelT > 4000) { this._noFuelT = performance.now(); this.ui.toast('기름이 없어요! 주유소에서 넣으세요', 3); } }
       if (car && (car.damage || 0) >= 100) { thr = Math.min(thr, 0); if (!this._brokeT || performance.now() - this._brokeT > 5000) { this._brokeT = performance.now(); this.ui.toast('🔧 차가 고장났어요! F로 내려서 주유소 "견인·수리"를 맡기세요', 4); } }
       if (thr > 0) v.speed += acc * dt * (v.speed < 0 ? 3 : 1);
-      else if (thr < 0) v.speed -= (v.speed > 0 ? 14 : acc * 0.6) * dt;
-      else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 2.5 * dt);
-      if (I.down('Space')) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 18 * dt);
+      else if (thr < 0) v.speed -= (v.speed > 0 ? (v.kind === 'boat' ? 14 : 24) : acc * 0.6) * dt; // 브레이크 (자동차는 더 세게)
+      else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 2.5 : 3.5) * dt);
+      if (I.down('Space')) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 18 : 30) * dt);
       v.speed = HC.clamp(v.speed, -vmax * 0.35, vmax);
       const st = (I.down('KeyA') || I.down('ArrowLeft') ? 1 : 0) - (I.down('KeyD') || I.down('ArrowRight') ? 1 : 0);
       // 핸들 감도: 자동차는 속도가 빠를수록 덜 꺾이고, 천천히 돌아감 (배는 그대로)
       const boat = v.kind === 'boat', sp = Math.abs(v.speed) / 20;
-      const maxSt = boat ? 0.55 : 0.48 / (1 + sp * sp);
-      v.steer += (st * maxSt - v.steer) * Math.min(1, dt * (boat ? 6 : 4.5));
-      const turn = v.steer * v.speed / (v.kind === 'boat' ? 6 : 4.5);
+      // 드리프트: 달리는 중 F 를 누르고 있으면 뒷바퀴가 미끄러지며 크게 돎
+      const drift = !boat && v.kind === 'car' && I.down('KeyF') && v.speed > 6 && !this.ui.isOpen();
+      if (drift && !v.drifting) v.driftT = 0;
+      v.drifting = drift; if (drift) v.driftT = (v.driftT || 0) + dt;
+      const maxSt = boat ? 0.55 : drift ? 0.62 / (1 + sp * sp * 0.5) : 0.48 / (1 + sp * sp);
+      v.steer += (st * maxSt - v.steer) * Math.min(1, dt * (boat ? 6 : drift ? 7 : 4.5));
+      const turn = v.steer * v.speed / (v.kind === 'boat' ? 6 : drift ? 3.4 : 4.5);
       const rot0 = m.rotation.y;
       m.rotation.y += turn * dt;
       const fx = Math.sin(m.rotation.y), fz = Math.cos(m.rotation.y);
-      const nx = m.position.x + fx * v.speed * dt, nz = m.position.z + fz * v.speed * dt;
+      // 진행 방향(vdir)은 차 머리 방향을 따라가는데, 드리프트 중엔 천천히 따라가서 옆으로 미끄러짐
+      if (v.vdir == null || boat) v.vdir = m.rotation.y;
+      let slip = Math.atan2(Math.sin(m.rotation.y - v.vdir), Math.cos(m.rotation.y - v.vdir));
+      v.vdir += slip * Math.min(1, dt * (drift ? 1.4 : 7));
+      slip = Math.atan2(Math.sin(m.rotation.y - v.vdir), Math.cos(m.rotation.y - v.vdir));
+      if (Math.abs(slip) > 1.1) { v.vdir = m.rotation.y - Math.sign(slip) * 1.1; slip = Math.sign(slip) * 1.1; }
+      v.slip = slip;
+      if (Math.abs(slip) > 0.05) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), Math.abs(slip) * 3.2 * dt); // 옆으로 미끄러지면 속도가 줄어듦
+      const mx = Math.sin(v.vdir), mz = Math.cos(v.vdir);
+      const nx = m.position.x + mx * v.speed * dt, nz = m.position.z + mz * v.speed * dt;
       const W = this.world;
       let ok = true;
       if (v.kind === 'boat') {
@@ -419,7 +433,8 @@
         }
       }
       if (ok) { m.position.x = nx; m.position.z = nz; }
-      else { this._crash(v, Math.abs(v.speed)); v.speed *= -0.25; }
+      else { this._crash(v, Math.abs(v.speed)); v.speed *= -0.25; v.vdir = m.rotation.y; }
+      if (!boat) this._skidFx(v, m, dt);
       if (m.userData.wheels) for (const w of m.userData.wheels) w.children.forEach((x) => { x.rotation.x += v.speed * dt / 0.35; });
       if (car) {
         // 연료: km/L → 1m 당 소모
@@ -428,6 +443,30 @@
       }
       if (v.kind === 'boat') { this.pos.copy(m.position); this.pos.x += fx * 1.15; this.pos.z += fz * 1.15; this.pos.y += 0.35; /* 조타실 앞 갑판에 앉음 */ this.player.root.position.copy(this.pos); this.player.root.rotation.y = m.rotation.y; HC.animatePerson(this.player, dt, 0, { sit: true }); }
       else this.pos.copy(m.position);
+    }
+    // 드리프트 흔적: 뒷바퀴 스키드 마크 + 타이어 연기
+    _skidFx(v, m, dt) {
+      const S = this._skid || (this._skid = (() => {
+        const geo = new THREE.PlaneGeometry(0.28, 0.5); geo.rotateX(-Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+        const marks = []; for (let i = 0; i < 400; i++) { const k = new THREE.Mesh(geo, mat); k.visible = false; k.matrixAutoUpdate = true; this.scene.add(k); marks.push(k); }
+        const sg = new THREE.SphereGeometry(0.5, 8, 6), puffs = [];
+        for (let i = 0; i < 40; i++) { const p = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: 0xdddddd, transparent: true, opacity: 0, depthWrite: false })); p.visible = false; this.scene.add(p); puffs.push({ m: p, t: 0 }); }
+        return { marks, puffs, i: 0, pi: 0, acc: 0, world: null };
+      })());
+      if (S.world !== this.world) { S.world = this.world; for (const k of S.marks) k.visible = false; }
+      for (const p of S.puffs) if (p.t > 0) { p.t -= dt; const a = 1 - p.t / 1.2; p.m.scale.setScalar(0.4 + a * 2.2); p.m.position.y += dt * 0.6; p.m.material.opacity = 0.35 * (1 - a); if (p.t <= 0) p.m.visible = false; }
+      const sl = Math.abs(v.slip || 0), sp = Math.abs(v.speed);
+      if (sl < 0.12 || sp < 3) { S.acc = 0; return; }
+      S.acc += sp * dt;
+      if (S.acc < 0.35) return; S.acc = 0;
+      const r = m.rotation.y, fx = Math.sin(r), fz = Math.cos(r), rx = Math.cos(r), rz = -Math.sin(r);
+      const y = m.position.y + 0.03;
+      for (const side of [-0.8, 0.8]) {
+        const k = S.marks[S.i++ % S.marks.length];
+        k.position.set(m.position.x - fx * 1.3 + rx * side, y, m.position.z - fz * 1.3 + rz * side); k.rotation.y = v.vdir; k.visible = true;
+        if (Math.random() < 0.5) { const p = S.puffs[S.pi++ % S.puffs.length]; p.t = 1.2; p.m.visible = true; p.m.position.set(k.position.x, y + 0.3, k.position.z); p.m.scale.setScalar(0.4); }
+      }
     }
     // 경치 보기 · 놀이기구 탑승 카메라
     updateViewing(dt) {

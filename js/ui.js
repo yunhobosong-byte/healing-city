@@ -290,7 +290,7 @@ ${mode === 'reg' ? '<label class="lg-row">비밀번호 확인 <input id="lg-pw2"
       if (this.stack.some((p) => p.id === 'pause')) return;
       const g = this.g, L = g.life;
       const p = this.open({
-        id: 'pause', title: '⏸ 일시정지', sub: `${L.s.name} · ${g.clock.dateStr()} ${g.clock.timeStr()}`,
+        id: 'pause', pause: true, title: '⏸ 일시정지', sub: `${L.s.name} · ${g.clock.dateStr()} ${g.clock.timeStr()}`,
         render: (b) => {
           const mk = (label, cls, fn) => { const x = el('button', 'btn big ' + (cls || ''), label); x.onclick = fn; b.appendChild(x); };
           mk('▶ 계속하기', 'primary', () => this.close(p));
@@ -390,7 +390,7 @@ ${mode === 'reg' ? '<label class="lg-row">비밀번호 확인 <input id="lg-pw2"
         const vh = $('h-vehicle');
         if (g.vehicle) {
           vh.classList.remove('hidden');
-          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'} · 🔧 차 HP <b style="color:${(car.damage || 0) > 70 ? '#ef4444' : 'inherit'}">${Math.max(0, Math.round(100 - (car.damage || 0)))}%</b>` : '');
+          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'} · 🔧 차 HP <b style="color:${(car.damage || 0) > 70 ? '#ef4444' : 'inherit'}">${HC.carHp(car)}</b>/${HC.carMaxHp(car)}` : '');
         } else vh.classList.add('hidden');
       }
       // 상호작용 안내

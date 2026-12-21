@@ -597,4 +597,10 @@
       });
     };
   }
+  // ⏸ ESC 일시정지: 일시정지 창이 열려 있으면 세상 전체(시간·차·사람·경찰·비행기·소리)가 멈춤
+  const _pst = GP.step;
+  GP.step = function (dt) {
+    if (this.state === 'play' && this.ui.pausesTime()) { if (HC.sound && HC.sound.quiet) HC.sound.quiet(); this.ui.update(0); return; }
+    return _pst.call(this, dt);
+  };
 })(window.HC);

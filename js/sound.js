@@ -149,12 +149,14 @@
       rain: noiseLoop('highpass', 2200),        // 빗소리
       water: noiseLoop('bandpass', 500, 0.5),   // 강 · 바다 · 호수 물결
       room: noiseLoop('lowpass', 160),          // 실내 공조 소음
+      skid: noiseLoop('bandpass', 1900, 5),     // 드리프트 타이어 끽 소리
     };
   }
   const set = (g, v, k) => { g.gain.setTargetAtTime(v, C.currentTime, k || 0.25); };
   let birdT = 2, cricketT = 1, chainT = 0, musicT = 0, musicN = 0, stepAcc = 0, lastGround = true, wasVehicle = false, wasInside = null;
   const PENTA = [523, 587, 659, 784, 880, 1047, 1175, 1319];
 
+  S.quiet = function () { if (loops) for (const k in loops) set(loops[k].g, 0, 0.05); }; // 일시정지: 계속 나던 소리 끄기
   S.update = function (dt, g) {
     if (!C || S.muted) return; // 첫 클릭 · 키 입력 전에는 소리 없음 (브라우저 정책)
     if (!loops) loops = makeLoops(); if (!loops) return;
@@ -171,12 +173,15 @@
       const ev = veh.car && (veh.car.ev || veh.car.fuelType === 'electric');
       set(L.engine.g, ev ? 0.012 + r * 0.02 : 0.05 + r * 0.05, 0.1);
       set(L.road.g, Math.min(0.12, sp * 0.004), 0.15); L.road.f.frequency.setTargetAtTime(200 + sp * 20, C.currentTime, 0.2);
+      const sl = Math.abs(veh.slip || 0); set(L.skid.g, sl > 0.12 && sp > 3 ? Math.min(0.16, sl * 0.25) : 0, 0.05);
+      L.skid.f.frequency.setTargetAtTime(1700 + Math.sin(C.currentTime * 23) * 250 + sp * 8, C.currentTime, 0.03);
     } else if (veh && veh.kind === 'boat') {
       const sp = Math.abs(veh.speed || 0);
       L.engine.o1.frequency.setTargetAtTime(28 + sp * 6, C.currentTime, 0.1); L.engine.o2.frequency.setTargetAtTime(14 + sp * 3, C.currentTime, 0.1);
       L.engine.f.frequency.setTargetAtTime(300 + sp * 50, C.currentTime, 0.1);
       set(L.engine.g, 0.04 + sp * 0.006, 0.1); set(L.road.g, 0, 0.3);
     } else { set(L.engine.g, 0, 0.15); set(L.road.g, 0, 0.2); }
+    if (!veh || veh.kind === 'boat') set(L.skid.g, 0, 0.05);
     if (play && !!veh !== wasVehicle) { wasVehicle = !!veh; S.play(veh ? 'engineStart' : 'carDoor'); }
     // 문 드나들 때
     if (play && wasInside !== null && inside !== wasInside) { S.play('door'); if (inside && g.interior && !g.interior.isHome) setTimeout(() => S.play('bell'), 250); }
