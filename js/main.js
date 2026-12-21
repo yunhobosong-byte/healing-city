@@ -383,7 +383,10 @@
       if (I.down('Space')) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 18 * dt);
       v.speed = HC.clamp(v.speed, -vmax * 0.35, vmax);
       const st = (I.down('KeyA') || I.down('ArrowLeft') ? 1 : 0) - (I.down('KeyD') || I.down('ArrowRight') ? 1 : 0);
-      v.steer += (st * 0.55 - v.steer) * Math.min(1, dt * 6);
+      // 핸들 감도: 자동차는 속도가 빠를수록 덜 꺾이고, 천천히 돌아감 (배는 그대로)
+      const boat = v.kind === 'boat', sp = Math.abs(v.speed) / 20;
+      const maxSt = boat ? 0.55 : 0.48 / (1 + sp * sp);
+      v.steer += (st * maxSt - v.steer) * Math.min(1, dt * (boat ? 6 : 4.5));
       const turn = v.steer * v.speed / (v.kind === 'boat' ? 6 : 4.5);
       const rot0 = m.rotation.y;
       m.rotation.y += turn * dt;

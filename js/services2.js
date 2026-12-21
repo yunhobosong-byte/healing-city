@@ -951,4 +951,52 @@
     if (d.summit) { this.s.mood = Math.min(100, this.s.mood + 15); this.addSkill('fitness', 1); this.s.stats.summits = (this.s.stats.summits || 0) + 1; this.g.ui.toast(`⛰️ ${p.name || '정상'} 도착! 정말 멋진 경치예요 (기분 +15)`, 5); this.viewMode({ x: p.x, y: (p.y || 0) + 1.8, z: p.z, label: '⛰️ 정상에서 경치 보기 · E/Esc 끝내기', mood: 0 }); return; }
     this.g.ui.toast(`🥾 ${p.name || '등산로'}: ${d.desc || '표지판을 따라 올라가세요'}${d.length ? ' (' + d.length + ')' : ''}`, 5);
   };
+  // ---------- 🎒 옷가게 가방 코너: 단계별 가방 업그레이드 (최대 군용 배낭 40칸) ----------
+  HC.BAG_TIERS = [
+    { id: 'basic', icon: '👜', name: '기본 크로스백', cap: 12, price: 0, desc: '처음 들고 다니던 작은 가방' },
+    { id: 'eco', icon: '🛍️', name: '튼튼 에코백', cap: 16, price: 20000, desc: '장 볼 때 딱 좋은 캔버스 가방' },
+    { id: 'daily', icon: '🎒', name: '데일리 백팩', cap: 20, price: 80000, desc: '출퇴근용 노트북 백팩' },
+    { id: 'messenger', icon: '💼', name: '가죽 메신저백', cap: 24, price: 150000, desc: '칸막이가 많은 가죽 가방' },
+    { id: 'hiking', icon: '🥾', name: '등산 배낭 45L', cap: 28, price: 300000, desc: '허리 벨트가 달린 등산용 배낭' },
+    { id: 'camping', icon: '🏕️', name: '대형 캠핑 배낭 70L', cap: 34, price: 600000, desc: '침낭까지 들어가는 캠핑 배낭' },
+    { id: 'military', icon: '🪖', name: '군용 배낭 (MOLLE)', cap: 40, price: 1200000, desc: '가장 많이 들어가는 군용 대형 배낭' },
+  ];
+  P.bagTier = function () {
+    const s = this.s, T = HC.BAG_TIERS;
+    if (s.bagTier == null) { let t = 0; for (let i = 0; i < T.length; i++) if (s.bagCap >= T[i].cap) t = i; s.bagTier = t; }
+    return s.bagTier;
+  };
+  P.buyBagTier = function (i) {
+    const s = this.s, T = HC.BAG_TIERS, cur = this.bagTier(), b = T[i];
+    if (!b || i !== cur + 1) { this.g.ui.toast(i <= cur ? '이미 가지고 있는 가방이에요' : '앞 단계 가방부터 사야 해요'); return false; }
+    if (!this.pay(b.price, `가방: ${b.name}`)) return false;
+    s.bagTier = i; s.bagCap = Math.max(s.bagCap, b.cap);
+    this.g.ui.toast(`${b.icon} ${b.name} 구매! 가방이 ${s.bagCap}칸이 됐어요`, 3);
+    return true;
+  };
+  S.bagshop = function (p) {
+    const self = this, ui = this.g.ui, T = HC.BAG_TIERS;
+    ui.open({
+      id: 'bagshop', title: '🎒 가방 코너', sub: '',
+      render(b, panel) {
+        const cur = self.bagTier();
+        panel.setSub && panel.setSub(`현금 ${HC.won(self.s.money)} · 지금 가방: ${T[cur].icon} ${T[cur].name} (${self.bagUsed()} / ${self.s.bagCap}칸)`);
+        const list = el('div', 'list');
+        T.forEach((t, i) => {
+          if (i === 0) return;
+          const row = el('div', 'card');
+          row.style.cssText = 'display:flex;align-items:center;gap:12px;margin:6px 0;text-align:left' + (i <= cur ? ';opacity:.55' : '');
+          row.appendChild(el('div', '', `<div style="font-size:30px">${t.icon}</div>`));
+          row.appendChild(el('div', '', `<b>${i}단계 · ${t.name}</b> <span style="color:#16a34a">${t.cap}칸</span><br><small>${t.desc}</small>`)).style.flex = '1';
+          const btn = el('button', 'btn' + (i === cur + 1 ? ' primary' : ''), i <= cur ? '보유 중 ✓' : i === cur + 1 ? `${HC.won(t.price)} 사기` : `🔒 ${HC.won(t.price)}`);
+          btn.disabled = i !== cur + 1;
+          if (i > cur + 1) btn.title = '앞 단계 가방부터 사야 해요';
+          btn.onclick = () => { if (self.buyBagTier(i)) panel.refresh(); };
+          row.appendChild(btn); list.appendChild(row);
+        });
+        b.appendChild(list);
+        b.appendChild(el('p', '', '<small>가방은 한 단계씩 바꿀 수 있어요. 큰 가방을 사면 칸 수가 늘어나요 (최대 군용 배낭 40칸).</small>'));
+      },
+    });
+  };
 })(window.HC);

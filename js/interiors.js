@@ -160,6 +160,12 @@
     c.pt('clothes', '👕 옷 둘러보기 · 사기', 0, -Dp / 2 + 4.3, { store: 'clothes' }, 2.2);
     c.pt('clothes', '👕 옷 사기', W / 2 - 1.6, Dp / 2 - 1.6, { store: 'clothes' }, 1.6);
     c.pt('wardrobe', '🪞 피팅룸 (갈아입기)', W / 2 - 0.8, -1, {}, 1.2);
+    // 🎒 가방 코너: 진열대 + 단계별 가방
+    c.deco(-W / 2 + 0.5, 0.9, Dp / 2 - 3, 0.6, 1.8, 3.2, 0x8b6b4a);
+    [[0xd6c7a1, 0.35], [0x3b82f6, 0.45], [0x6b4f3a, 0.45], [0xf97316, 0.55], [0x166534, 0.62], [0x4d5b2e, 0.7]].forEach(([col, s], i) =>
+      c.deco(-W / 2 + 0.75, 1.9 - (i % 2) * 0.75 + s * 0.3, Dp / 2 - 4.2 + Math.floor(i / 2) * 1.1, s * 0.55, s, s * 0.8, col));
+    c.sign('🎒 가방 코너', -W / 2 + 0.12, 2.6, Dp / 2 - 3, 2.4, 0.5, Math.PI / 2);
+    c.pt('bagshop', '🎒 가방 코너 (가방 업그레이드)', -W / 2 + 1.6, Dp / 2 - 3, {}, 1.8);
     c.jobDesk(W / 2 - 0.6, Dp / 2 - 4.2);
   } };
   T.bakery = { w: 10, d: 9, name: '빵집', floor: 'wood', build: (c) => { const { W, D: Dp } = c; c.counter(0, -Dp / 2 + 2, W - 3, 0, 0xd6b38a); for (let i = 0; i < 10; i++) { const b = new THREE.Mesh(HC.geo.sphere, M([0xd59a4a, 0xc07a32, 0xe8c07a][i % 3])); b.position.set(-W / 2 + 2 + i * 0.65, 1.1, -Dp / 2 + 2); b.scale.set(0.35, 0.18, 0.25); c.group.add(b); } c.clerk(0, -Dp / 2 + 1.2, 0); c.table(-2, 1.5, 1, 1, 0xf5f5f4, [[-0.7, 0], [0.7, 0]]); c.table(2, 1.5, 1, 1, 0xf5f5f4, [[-0.7, 0], [0.7, 0]]); c.pt('menu', '🥐 빵 고르기', 0, -Dp / 2 + 3.3, { menu: 'bakery', store: 'bakery' }, 1.8); c.jobDesk(W / 2 - 0.8, -Dp / 2 + 3.6, 'bakery'); } };
