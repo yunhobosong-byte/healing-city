@@ -352,7 +352,7 @@
           if (!!c.used !== (panel.tab === 'used')) continue;
           const price = Math.round(c.price * (c.ev ? evMul : 1) / 10000) * 10000;
           const ins = Math.round(((G.insuranceYear || {})[c.shape] || 1000000) / 12);
-          const card = el('div', 'card', `<div class="sw car" style="background:#${(c.color || 0).toString(16).padStart(6, '0')}"></div><div class="nm">${c.maker ? c.maker + ' ' : ''}${c.name}</div><div class="ds">${c.desc || ''}<br>최고 ${Math.round((c.vmax || 30) * 3.6)}km/h · ${FUEL_KO[c.fuel] || c.fuel} · ${c.ev ? `${c.fuelEff}km/kWh · 배터리 ${c.tank}kWh` : `연비 ${c.fuelEff}km/L · ${c.tank}L`} · ${c.seats || 5}인승 · 🔧 HP ${HC.carMaxHp({ id })}</div><div class="pr">${HC.won(price)} · 보험 월 ${HC.wonShort(ins)}</div>`);
+          const card = el('div', 'card', `<div class="sw car" style="background:#${(c.color || 0).toString(16).padStart(6, '0')}"></div><div class="nm">${c.maker ? c.maker + ' ' : ''}${c.name}</div><div class="ds">${c.desc || ''}<br>최고 ${Math.round((c.vmax || 30) * 3.6)}km/h · ${FUEL_KO[c.fuel] || c.fuel} · ${c.ev ? `${c.fuelEff}km/kWh · 배터리 ${c.tank}kWh` : `연비 ${c.fuelEff}km/L · ${c.tank}L`} · ${c.seats || 5}인승</div><div class="pr">${HC.won(price)} · 보험 월 ${HC.wonShort(ins)}</div>`);
           const buy = el('button', 'btn small primary', '구매'); buy.onclick = () => {
             if (!self.hasCert('cert_driver')) { ui.toast('🪪 운전면허가 필요해요 (경찰서 민원실·평생교육원에서 시험)', 4); return; }
             const total = Math.round(price * (1 + (G.acquisitionTax || 0.07)));

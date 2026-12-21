@@ -390,7 +390,7 @@ ${mode === 'reg' ? '<label class="lg-row">비밀번호 확인 <input id="lg-pw2"
         const vh = $('h-vehicle');
         if (g.vehicle) {
           vh.classList.remove('hidden');
-          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'} · 🔧 차 HP <b style="color:${(car.damage || 0) > 70 ? '#ef4444' : 'inherit'}">${HC.carHp(car)}</b>/${HC.carMaxHp(car)}` : '');
+          vh.innerHTML = `${Math.round(Math.abs(g.vehicle.speed) * 3.6)} km/h` + (car ? ` · ${car.fuelType === 'electric' ? '🔌' : '⛽'} ${car.fuel.toFixed(1)}/${car.tank}${car.fuelType === 'electric' ? 'kWh' : 'L'}` : '');
         } else vh.classList.add('hidden');
       }
       // 상호작용 안내

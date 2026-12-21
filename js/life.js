@@ -721,7 +721,7 @@
           mk(car ? `${car.ev ? '⚡ 충전' : '⛽ 주유'} — ${car.name}` : '⛽ 주유 (주유기 옆에 차를 세워 주세요)', () => this._refuel(car), !car);
           const wash = (D().gas || {}).carWash || { auto: 7000 };
           mk(`🚿 자동 세차 ${HC.won(wash.auto)}`, () => { if (!this.pay(wash.auto, '세차')) return; ui.closeAll(); this.g.clock.advance(10); this.s.mood = Math.min(100, this.s.mood + 3); ui.toast('🚗 차가 반짝반짝해졌어요!'); }, !car);
-          mk('🔧 정비 · 견인 (차 수리)', () => { ui.closeAll(); HC.repairMenu(this); });
+          mk('🔧 견인 (멀리 둔 차 가져오기)', () => { ui.closeAll(); HC.repairMenu(this); });
           mk('🏪 주유소 매점', () => { ui.closeAll(); this.openShop('gas', '🏪 주유소 매점'); });
           if (this.services.job) mk('💼 주유소 알바', () => { ui.closeAll(); this.services.job.call(this, { data: { place: 'gas' } }); });
         }

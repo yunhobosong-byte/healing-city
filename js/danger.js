@@ -3,8 +3,8 @@
 //  · 내 HP(❤️), 차에 치이면 속도에 따라 까짐 / 골절 / 입원
 //  · 걸어 다닐 때 차를 통과하지 못함 (밀려남)
 //  · 차로 사람을 치면 경찰차 출동 → 현장에 있으면 사고 처리, 벗어나면 뺑소니 수배
-//  · 수배 중: 경찰차가 길을 따라 쫓아오며 총을 쏨 → 차 HP / 내 HP 감소
-//  · 내 차 HP = 100 - 손상도, 0 이면 고장 (주유소에서 견인·수리)
+//  · 수배 중: 경찰차가 길을 따라 쫓아오며 총을 쏨 → 내 HP 감소 (차는 HP 없음)
+//  · 내 차는 HP 없음 (고장 안 남). 주유소에서 멀리 둔 차 견인
 //  · 총에 맞은 사람/경찰은 쓰러졌다가 다시 일어남 (g.onGunShot)
 // main.js 뒤에 로드되어 HC.Game / HC.Life 프로토타입에 기능을 덧붙임
 // =====================================================================
@@ -521,9 +521,7 @@
         if (hit) {
           if (g.vehicle && g.vehicle.car) {
             const car = g.vehicle.car;
-            HC.hurtCar(car, rand(3, 6));
-            if (HC.sound) HC.sound.play('bump');
-            if (car.damage >= 100) g.ui.toast('💥 차가 총에 맞아 고장났어요! 내려서(F) 도망치거나 자수하세요', 5);
+            if (HC.sound) HC.sound.play('bump'); // 차 HP 없음: 총알은 차체에 맞고 튕김
           } else if (g.vehicle) { this.damage(rand(4, 8), '총상'); }
           else this.damage(rand(5, 9), '총상');
         }
@@ -1005,12 +1003,12 @@
       }
     }
   };
-  // 고장 난 차는 못 탐
+  // 차 HP 없음
   const _ec = GP.enterCar;
   GP.enterCar = function (car) {
     const rec = car && (car.car || car.rec || car);
     const dmg = rec && rec.damage != null ? rec.damage : (car && car.damage);
-    if (dmg >= 100) { this.ui.toast('🔧 차가 고장났어요. 주유소에서 "견인·수리"를 맡기세요', 4); return; }
+    if (dmg && rec) rec.damage = 0; // 차 HP 없음: 예전 저장에서 고장 난 차도 탈 수 있게
     return _ec.call(this, car);
   };
   // 새 게임 / 이어하기 / 월드 이동 시 정리
@@ -1202,19 +1200,19 @@
   };
   HC.repairMenu = function (life) {
     const g = life.g, ui = g.ui, s = life.s;
-    const list = s.cars.filter((c) => (c.damage || 0) >= 1);
+    for (const c of s.cars) c.damage = 0; // 차 HP 없음
+    const list = s.cars.filter((c) => { const m = life.carMeshes.get(c.uid); return m && m.parent && Math.hypot(m.position.x - g.pos.x, m.position.z - g.pos.z) > 25; });
     ui.open({
-      id: 'repair', title: '🔧 정비 · 견인', sub: '손상도에 따라 수리비가 달라요. 멀리 있는 차는 견인비가 붙어요.',
+      id: 'repair', title: '🔧 견인', sub: '멀리 둔 차를 주유소 옆 빈자리로 가져와요.',
       render(b) {
-        if (!list.length) { b.innerHTML = '<p class="hint">수리할 차가 없어요. 모두 멀쩡해요 👍</p>'; return; }
+        if (!list.length) { b.innerHTML = '<p class="hint">견인할 차가 없어요 👍</p>'; return; }
         for (const c of list) {
           const m = life.carMeshes.get(c.uid);
-          const far = !m || !m.parent || Math.hypot(m.position.x - g.pos.x, m.position.z - g.pos.z) > 25;
-          const cost = Math.round(((c.damage || 0) * 9000 + (far ? 120000 : 0)) / 1000) * 1000;
-          const row = HC.el('div', 'row', `<span>🚗 ${c.name} · 차 HP ${HC.carHp(c)} / ${HC.carMaxHp(c)}${(c.damage || 0) >= 100 ? ' (고장)' : ''}</span><span class="dim">${far ? '견인 + ' : ''}수리 ${HC.won(cost)}</span>`);
+          const far = true, cost = 120000;
+          const row = HC.el('div', 'row', `<span>🚗 ${c.name}</span><span class="dim">견인 ${HC.won(cost)}</span>`);
           const go = HC.el('button', 'btn small primary', '맡기기');
           go.onclick = () => {
-            if (!life.pay(cost, '차 수리')) return;
+            if (!life.pay(cost, '차 견인')) return;
             c.damage = 0;
             if (far && m) {
               // 주유소 근처 빈 자리로 견인 (건물·기둥·다른 차와 겹치지 않는 곳)
@@ -1223,7 +1221,7 @@
               if (c.at) { c.at.x = sp.x; c.at.z = sp.z; c.at.rotY = sp.rot; c.at.world = g.worldId; }
             }
             ui.closeAll(); g.clock.advance(60, (d) => life.onNewDay(d));
-            ui.toast(`🔧 ${c.name} 수리 완료! (1시간)${far ? ' · 주유소 옆으로 견인했어요' : ''}`, 5);
+            ui.toast(`🔧 ${c.name}를 주유소 옆으로 견인했어요 (1시간)`, 5);
           };
           row.appendChild(go); b.appendChild(row);
         }

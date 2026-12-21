@@ -377,7 +377,7 @@
       const vmax = car ? car.vmax : 9, acc = car ? car.acc : 3;
       let thr = (I.down('KeyW') || I.down('ArrowUp') ? 1 : 0) - (I.down('KeyS') || I.down('ArrowDown') ? 1 : 0);
       if (car && car.fuel <= 0 && thr > 0) { thr = 0; if (!this._noFuelT || performance.now() - this._noFuelT > 4000) { this._noFuelT = performance.now(); this.ui.toast('기름이 없어요! 주유소에서 넣으세요', 3); } }
-      if (car && (car.damage || 0) >= 100) { thr = Math.min(thr, 0); if (!this._brokeT || performance.now() - this._brokeT > 5000) { this._brokeT = performance.now(); this.ui.toast('🔧 차가 고장났어요! F로 내려서 주유소 "견인·수리"를 맡기세요', 4); } }
+      if (car && car.damage) car.damage = 0; // 차 HP 없음 (예전 저장의 고장 상태도 풀어 줌)
       if (thr > 0) v.speed += acc * dt * (v.speed < 0 ? 3 : 1);
       else if (thr < 0) v.speed -= (v.speed > 0 ? (v.kind === 'boat' ? 14 : 24) : acc * 0.6) * dt; // 브레이크 (자동차는 더 세게)
       else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 2.5 : 3.5) * dt);

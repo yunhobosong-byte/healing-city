@@ -29,11 +29,8 @@ window.HC = window.HC || {};
   // 받침 있으면 a, 없으면 b  (josa('사과','을','를'))
   HC.josa = (w, a, b) => { const c = (w || '').charCodeAt((w || '').length - 1); if (c >= 0xac00 && c <= 0xd7a3) return (c - 0xac00) % 28 ? a : b; return a; };
   HC.$ = (id) => document.getElementById(id);
-  // 차 생명(HP): 차마다 다름 — 일반 200, 스파이더 S 300. 저장은 손상도(%)로 하고 HP 로 환산
-  HC.CAR_HP = { car_convertible: 300 };
-  HC.carMaxHp = (car) => (car && HC.CAR_HP[car.id]) || 200;
-  HC.carHp = (car) => Math.max(0, Math.round(HC.carMaxHp(car) * (1 - Math.min(100, (car && car.damage) || 0) / 100)));
-  HC.hurtCar = (car, hp) => { if (car) car.damage = Math.min(100, (car.damage || 0) + hp * 100 / HC.carMaxHp(car)); return car; };
+  // 차 생명(HP)은 없음: 부딪히거나 총에 맞아도 차가 고장나지 않음 (사고 수리비만 냄)
+  HC.hurtCar = (car) => { if (car) car.damage = 0; return car; };
   HC.el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 
   // ---------------- 재질 ----------------
