@@ -86,6 +86,7 @@
       case 'bell': tone(1760, 0, 0.6, 'sine', 0.05); tone(2217, 0.02, 0.6, 'sine', 0.035); break; // 가게 문 종
       case 'crash': burst(0, 0.5, 0.35, 'lowpass', 2500, 0.8, 0.003, null, 200); burst(0, 0.25, 0.2, 'highpass', 3000, 0.7, 0.002); tone(80, 0, 0.35, 'sine', 0.25, 40); for (let i = 0; i < 5; i++) tone(2000 + Math.random() * 3000, 0.05 + i * 0.04, 0.12, 'square', 0.02); break;
       case 'dig': burst(0, 0.22, 0.14, 'bandpass', 1400, 1.5, 0.01); burst(0.1, 0.25, 0.12, 'lowpass', 450, 0.9, 0.01); tone(70, 0.05, 0.12, 'sine', 0.06, 50); break;
+      case 'cannon': burst(0, 0.09, 0.16, 'lowpass', 1800, 0.9, 0.002); tone(70, 0, 0.08, 'square', 0.05, 40); break; // 전투기 기관포
       case 'bump': burst(0, 0.15, 0.12, 'lowpass', 700, 0.8, 0.003); tone(90, 0, 0.12, 'sine', 0.1, 60); break;
       case 'horn': tone(392, 0, 0.45, 'sawtooth', 0.06); tone(494, 0, 0.45, 'sawtooth', 0.05); break;
       case 'carDoor': burst(0, 0.1, 0.12, 'lowpass', 600, 1, 0.002); tone(110, 0, 0.1, 'sine', 0.08, 70); break;

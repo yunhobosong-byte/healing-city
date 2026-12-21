@@ -2,7 +2,7 @@
 //  전용기 (하루 시티) — 공항 북쪽 "전용기 격납고"에서 사고, 직접 조종하거나 해외로 바로 날아감
 //  · 격납고(city.js 의 'jethangar' 지점): 구매 · 급유 · 견인
 //  · 내 전용기 옆 E ('myjet' 지점): 직접 조종 / 해외로 바로 비행 / 급유
-//  · 조종: Shift 추력↑ · Space 추력↓(지상: 브레이크) · W/S 기수 내림/올림 · A/D 선회(지상: 방향)
+//  · 조종: Shift 추력↑ · Space 추력↓(지상: 브레이크) · W 기수 올림 · S 기수 내림 · A/D 선회(지상: 방향)
 //          V 시점 · 마우스 둘러보기 · 휠 거리 · F 내리기(지상에서 멈춘 뒤)
 //  · 저장: life.s.jets = [{ uid, model, fuel, hp, at: { world, x, z, rotY } }]
 //  main.js 는 건드리지 않고 prototype 을 감싸서 붙임 (danger.js 와 같은 방식)
@@ -17,12 +17,62 @@
   const MODELS = {
     hj7: { id: 'hj7', name: '하루에어 HJ-7', emoji: '🛩️', desc: '4인승 경량 비즈니스 제트 · 짧은 활주로에서도 이륙', price: 500000000, vmax: 150, acc: 7, vr: 40, roll: 1.7, scale: 1, body: 0xffffff, stripe: 0x0b3d91, tail: 0x0b3d91, tripFee: 3000000, repair: 180000000, fuelRate: 1 },
     sw9: { id: 'sw9', name: '스카이웨일 SW-9', emoji: '✈️', desc: '10인승 중형 장거리 제트 · 넓은 객실과 안정적인 비행', price: 1200000000, vmax: 190, acc: 8, vr: 46, roll: 1.4, scale: 1.25, body: 0xf8fafc, stripe: 0xb91c1c, tail: 0x7f1d1d, tripFee: 6000000, repair: 420000000, fuelRate: 0.8 },
-    x1: { id: 'x1', name: '오로라 X-1', emoji: '🚀', desc: '초고속 콘셉트 제트 · 최고 936km/h, 날렵한 선회', price: 3000000000, vmax: 260, acc: 11, vr: 50, roll: 2.2, scale: 1.05, body: 0x1f2937, stripe: 0xf59e0b, tail: 0xf59e0b, tripFee: 12000000, repair: 1100000000, fuelRate: 1.3 }
+    x1: { id: 'x1', name: '오로라 X-1', emoji: '🚀', desc: '초고속 콘셉트 제트 · 최고 936km/h, 날렵한 선회', price: 3000000000, vmax: 260, acc: 11, vr: 50, roll: 2.2, scale: 1.05, body: 0x1f2937, stripe: 0xf59e0b, tail: 0xf59e0b, tripFee: 12000000, repair: 1100000000, fuelRate: 1.3 },
+    f9: { id: 'f9', name: '스톰윙 F-9 전투기', emoji: '🛦', desc: '1인승 초음속 전투기 · 최고 1,224km/h · 좌클릭(또는 Ctrl) 기관포', price: 4000000000, vmax: 340, acc: 17, vr: 62, roll: 3.4, scale: 1, body: 0x6b7280, stripe: 0x374151, tail: 0x4b5563, tripFee: 20000000, repair: 1500000000, fuelRate: 1.7, fighter: true },
   };
   const FUEL_PRICE = 180000; // 연료 1% 당
 
   // ---------------- 모델 ----------------
+  // 전투기: 가는 동체 · 삼각 날개 · 쌍수직꼬리 · 쌍발 노즐 · 물방울 캐노피 · 날개 밑 미사일
+  function buildFighter(M) {
+    const g = new T.Group();
+    const body = HC.mat(M.body, { metal: 0.45, rough: 0.45 }), dark = HC.mat(M.stripe, { metal: 0.5, rough: 0.45 }), tailM = HC.mat(M.tail, { metal: 0.45, rough: 0.45 });
+    const glass = HC.mat(0x1e3a5f, { metal: 0.7, rough: 0.08 }), noz = HC.mat(0x27272a, { metal: 0.85, rough: 0.35 }), tire = HC.mat(0x111111), white = HC.mat(0xf1f5f9, { rough: 0.5 });
+    const add = (geo, mat, x, y, z, rx, ry, rz, sx, sy, sz) => {
+      const m = new T.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx || 0, ry || 0, rz || 0);
+      if (sx) m.scale.set(sx, sy, sz); m.castShadow = true; g.add(m); return m;
+    };
+    const tri = (pts, th) => { // x-z 평면 다각형 → 얇은 판
+      const sh = new T.Shape(); sh.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+      const geo = new T.ExtrudeGeometry(sh, { depth: th, bevelEnabled: false }); geo.rotateX(Math.PI / 2); return geo;
+    };
+    const Y = 1.7;
+    add(new T.CylinderGeometry(0.8, 0.95, 11, 16), body, 0, Y, -0.5, Math.PI / 2);          // 동체
+    add(new T.ConeGeometry(0.8, 4.2, 16), body, 0, Y, 7.1, Math.PI / 2);                     // 기수
+    add(new T.ConeGeometry(0.12, 0.9, 8), dark, 0, Y, 9.5, Math.PI / 2);                     // 피토관
+    add(new T.SphereGeometry(1, 16, 10), glass, 0, Y + 0.7, 3.6, 0, 0, 0, 0.55, 0.5, 1.7);   // 캐노피
+    add(new T.BoxGeometry(2.6, 0.7, 6), body, 0, Y - 0.05, -2.6);                            // 엔진 몸통 (넓적)
+    for (const s of [-1, 1]) {
+      add(new T.BoxGeometry(0.6, 0.75, 2.4), dark, s * 1.05, Y - 0.1, 1.6);                  // 공기 흡입구
+      const w = new T.Mesh(tri(s > 0 ? [[0.9, 2.2], [6.2, -3.6], [6.2, -4.4], [0.9, -4.8]] : [[-0.9, 2.2], [-0.9, -4.8], [-6.2, -4.4], [-6.2, -3.6]], 0.16), body);
+      w.position.y = Y - 0.05; w.castShadow = true; g.add(w);                                // 삼각 날개
+      const st = new T.Mesh(tri(s > 0 ? [[1.0, -5.0], [3.4, -7.0], [3.4, -7.6], [1.0, -7.6]] : [[-1.0, -5.0], [-1.0, -7.6], [-3.4, -7.6], [-3.4, -7.0]], 0.12), tailM);
+      st.position.y = Y - 0.1; g.add(st);                                                    // 수평 꼬리
+      add(new T.BoxGeometry(0.14, 2.4, 2.3), tailM, s * 1.05, Y + 1.45, -5.6, -0.25, 0, s * -0.32); // 쌍수직꼬리
+      add(new T.CylinderGeometry(0.5, 0.42, 1.4, 14), noz, s * 0.55, Y - 0.05, -6.6, Math.PI / 2);  // 노즐
+      add(new T.CylinderGeometry(0.13, 0.13, 3, 8), white, s * 3.6, Y - 0.35, -1.6, Math.PI / 2);   // 미사일
+      add(new T.ConeGeometry(0.13, 0.5, 8), dark, s * 3.6, Y - 0.35, 0.15, Math.PI / 2);
+      add(new T.BoxGeometry(0.1, 0.25, 0.6), dark, s * 3.6, Y - 0.2, -1.4);
+      add(new T.CylinderGeometry(0.08, 0.08, 1.8, 6), white, s * 6.25, Y, -3.8, Math.PI / 2);       // 날개 끝 미사일
+    }
+    for (const s of [-1, 1]) add(new T.BoxGeometry(0.06, 0.12, 9), dark, s * 0.82, Y + 0.25, 1.5); // 옆 줄무늬
+    const flameM = new T.MeshBasicMaterial({ color: 0xff8a3d, transparent: true, opacity: 0, depthWrite: false });
+    const flames = [];
+    for (const s of [-1, 1]) { const f = new T.Mesh(new T.ConeGeometry(0.38, 2.6, 10), flameM); f.position.set(s * 0.55, Y - 0.05, -8.4); f.rotation.x = -Math.PI / 2; g.add(f); flames.push(f); }
+    const gear = new T.Group(); g.add(gear);
+    const leg = (x, z) => {
+      const l = new T.Mesh(new T.CylinderGeometry(0.07, 0.07, Y - 0.9, 8), dark); l.position.set(x, (Y - 0.9) / 2 + 0.3, z); gear.add(l);
+      const w = new T.Mesh(new T.CylinderGeometry(0.3, 0.3, 0.22, 12), tire); w.rotation.z = Math.PI / 2; w.position.set(x, 0.3, z); w.castShadow = true; gear.add(w);
+    };
+    leg(0, 5.0); leg(-1.4, -2.2); leg(1.4, -2.2);
+    const navL = new T.Mesh(new T.SphereGeometry(0.1, 8, 6), new T.MeshBasicMaterial({ color: 0xff2222 })); navL.position.set(6.2, Y + 0.05, -4.2); g.add(navL);
+    const navR = new T.Mesh(new T.SphereGeometry(0.1, 8, 6), new T.MeshBasicMaterial({ color: 0x22ff44 })); navR.position.set(-6.2, Y + 0.05, -4.2); g.add(navR);
+    g.rotation.order = 'YXZ';
+    g.userData = { len: 18, span: 13, gear, flames, flameM, isJet: true };
+    return g;
+  }
   function buildJet(M) {
+    if (M.fighter) return buildFighter(M);
     const g = new T.Group(), sc = M.scale;
     const body = HC.mat(M.body, { metal: 0.35, rough: 0.35 }), stripe = HC.mat(M.stripe, { metal: 0.3, rough: 0.4 }), tailM = HC.mat(M.tail, { metal: 0.3, rough: 0.4 });
     const glass = HC.mat(0x0f172a, { metal: 0.6, rough: 0.15 }), dark = HC.mat(0x334155, { metal: 0.6, rough: 0.4 }), tire = HC.mat(0x111111), engM = HC.mat(0x9ca3af, { metal: 0.7, rough: 0.3 });
@@ -137,7 +187,7 @@
       g.player.root.visible = false;
       g.yaw = m.rotation.y + Math.PI;
       if (HC.sound) HC.sound.play('carDoor');
-      g.ui.toast(`${M.emoji} ${M.name} 조종석 — Shift 추력↑ · Space 추력↓/브레이크 · W/S 기수 · A/D 방향 · 속도가 오르면 S 로 이륙!`, 7);
+      g.ui.toast(`${M.emoji} ${M.name} 조종석 — Shift 추력↑ · Space 추력↓/브레이크 · W 가속·기수 올리기 · S 브레이크·기수 내리기 · A/D 방향 · 속도가 오르면 W 로 이륙!${M.fighter ? " · 좌클릭/Ctrl 기관포" : ""}`, 7);
     },
     exit(g) {
       const v = g.vehicle, m = v.mesh, rec = v.jet;
@@ -174,7 +224,7 @@
       const pos = m.position;
       if (!v.air) {
         // ---- 지상 활주 ----
-        const brake = (kS && v.speed < M.vr * 0.85) || dn;
+        const brake = kS || dn;
         let acc = v.thr * M.acc - dragK * v.speed * Math.abs(v.speed) - 0.25 * Math.sign(v.speed);
         if (brake && v.speed > 0.2) acc -= 9 + v.speed * 0.08;
         if (kS && !dn && v.thr === 0 && v.speed <= 0.3) acc = -1.5; // 천천히 뒤로 (견인차처럼)
@@ -186,8 +236,8 @@
         const sp = Math.abs(v.speed);
         const rate = 0.5 * (sp < 0.5 ? 0.35 : clamp(sp / 6, 0.4, 1)) * (sp > 25 ? 25 / sp : 1);
         v.yawJ += v.steer * rate * dt * (v.speed < -0.1 ? -1 : 1);
-        // 기수 들기 (이륙 속도 근처에서 S)
-        if (kS && v.speed > M.vr * 0.85) v.pitch += 0.35 * dt; else v.pitch -= 0.5 * dt;
+        // 기수 들기 (이륙 속도 근처에서 W)
+        if (kW && v.speed > M.vr * 0.85) v.pitch += 0.35 * dt; else v.pitch -= 0.5 * dt;
         v.pitch = clamp(v.pitch, 0, 0.22);
         v.roll = 0;
         const fx = Math.sin(v.yawJ), fz = Math.cos(v.yawJ);
@@ -203,14 +253,15 @@
         v.vs = 0;
         if (v.speed >= M.vr && v.pitch > 0.1) {
           v.air = true; v.vs = 2; v.airT = 0;
-          g.ui.toast('🛫 이륙! W/S 기수 · A/D 선회 · Shift/Space 추력 — 내리려면 평평한 땅에 천천히 착륙', 5);
+          g.ui.toast('🛫 이륙! W 기수 올리기 · S 기수 내리기 · A/D 선회 · Shift/Space 추력 — 내리려면 평평한 땅에 천천히 착륙', 5);
           if (HC.sound) HC.sound.play('plane');
         }
       } else {
         // ---- 공중 ----
         v.airT = (v.airT || 0) + dt;
-        if (kS) v.pitch += 0.55 * dt;
-        if (kW) v.pitch -= 0.55 * dt;
+        const pr = M.fighter ? 0.9 : 0.55; // W = 기수 올리기, S = 기수 내리기
+        if (kW) v.pitch += pr * dt;
+        if (kS) v.pitch -= pr * dt;
         const r = (kA ? 1 : 0) - (kD ? 1 : 0);
         if (r) v.roll += r * M.roll * dt; else v.roll -= v.roll * Math.min(1, 1.5 * dt);
         v.roll = clamp(v.roll, -1.2, 1.2);
@@ -333,7 +384,33 @@
       ball.position.copy(p); smoke.position.copy(p); g.scene.add(ball); g.scene.add(smoke);
       this.fx.push({ ball, smoke, t: 0 });
     },
+    // 전투기 기관포: 좌클릭(또는 Ctrl)을 누르는 동안 1초에 12발, 기수 방향으로
+    cannon(g, dt) {
+      const v = g.vehicle, I = g.input;
+      if (!v || v.kind !== 'jet' || !v.M.fighter || v.crashed || g.ui.isOpen()) return;
+      v.gunCd = Math.max(0, (v.gunCd || 0) - dt);
+      if (!(I.mouseL || I.down('ControlLeft') || I.down('ControlRight')) || v.gunCd > 0) return;
+      v.gunCd = 1 / 12;
+      const m = v.mesh, yaw = v.yawJ, pit = v.pitch, cp = Math.cos(pit);
+      const dir = new V3(Math.sin(yaw) * cp, Math.sin(pit), Math.cos(yaw) * cp).normalize();
+      const side = (v.gunSide = -(v.gunSide || 1));
+      const o = new V3(m.position.x + dir.x * 9 + Math.cos(yaw) * 0.9 * side, m.position.y + 1.7 + dir.y * 9, m.position.z + dir.z * 9 - Math.sin(yaw) * 0.9 * side);
+      let end = null;
+      try { const r = g.onGunShot && g.onGunShot(o.clone(), dir.clone(), 40, { weapon: 'jetcannon' }); if (r && r.point) end = r.point; } catch (e) { /* 무시 */ }
+      if (!end) end = o.clone().addScaledVector(dir, 400);
+      // 예광탄
+      if (!this._trGeo) { this._trGeo = new T.BoxGeometry(1, 1, 1); this._trGeo.translate(0, 0, 0.5); }
+      const ln = new T.Mesh(this._trGeo, new T.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, depthWrite: false }));
+      ln.position.copy(o); ln.lookAt(end); ln.scale.set(0.45, 0.45, o.distanceTo(end));
+      g.scene.add(ln); this.tracers.push({ ln, t: 0 });
+      if (HC.sound) HC.sound.play('cannon');
+    },
+    tracers: [],
     updateFx(g, dt) {
+      for (let i = this.tracers.length - 1; i >= 0; i--) {
+        const r = this.tracers[i]; r.t += dt; r.ln.material.opacity = Math.max(0, 0.95 - r.t * 5);
+        if (r.t > 0.18) { g.scene.remove(r.ln); r.ln.material.dispose(); this.tracers.splice(i, 1); }
+      }
       for (let i = this.fx.length - 1; i >= 0; i--) {
         const f = this.fx[i]; f.t += dt;
         const k = f.t;
@@ -409,10 +486,10 @@
       vh.classList.remove('hidden');
       let hint = '';
       if (v.crashed) hint = '💥 추락!';
-      else if (!v.air && v.speed >= M.vr) hint = '<b style="color:#fde047">이륙 가능! S 로 기수 올리기</b>';
+      else if (!v.air && v.speed >= M.vr) hint = '<b style="color:#fde047">이륙 가능! W 로 기수 올리기</b>';
       else if (!v.air && v.speed < 1) hint = 'Shift(또는 W) 추력 올리기 · A/D 방향 · F 내리기';
-      else if (v.air && alt < 60 && v.vs < 0) hint = `착륙: 하강 ${Math.round(-v.vs)}m/s ${-v.vs > 8 ? '<b style="color:#f87171">너무 빨라요! S</b>' : '좋아요'} · 날개 수평`;
-      else if (v.air) hint = 'W/S 기수 · A/D 선회 · Shift/Space 추력';
+      else if (v.air && alt < 60 && v.vs < 0) hint = `착륙: 하강 ${Math.round(-v.vs)}m/s ${-v.vs > 8 ? '<b style="color:#f87171">너무 빨라요! W</b>' : '좋아요'} · 날개 수평`;
+      else if (v.air) hint = 'W 기수 올리기 · S 기수 내리기 · A/D 선회 · Shift/Space 추력' + (M.fighter ? ' · 좌클릭/Ctrl 기관포' : '');
       vh.innerHTML = `${M.emoji} <b>${M.name}</b> · ${Math.round(Math.abs(v.speed) * 3.6)} km/h · 고도 ${alt} m · 추력 ${Math.round(v.thr * 100)}% · ⛽ ${rec.fuel.toFixed(0)}%${v.air ? ' · ✈️ 비행 중' : ' · 🛞 지상'}<div style="font-size:12px;opacity:.85;margin-top:2px">${hint}</div>`;
     }
   };
@@ -441,6 +518,7 @@
     if (this.state !== 'play') return;
     J.updateFx(this, Math.min(dt, 0.1));
     if (isJet(this)) {
+      J.cannon(this, Math.min(dt, 0.1));
       J.hud(this);
       // 하늘에서는 더 멀리 보이게 (안개를 고도에 맞춰 밀어냄)
       const v = this.vehicle, f = this.scene && this.scene.fog;
@@ -482,16 +560,20 @@
     const rec = J.jets(this.s).find((j) => j.uid === (p.data && p.data.uid));
     if (rec) HC.myJetMenu.call(this, rec);
   };
+  // 🎁 비밀 코드(격납고 창 오른쪽 아래 보이지 않는 칸에 입력) → 전용기 구매·연료·비행 모두 공짜
+  const SECRET = '꽃미남윤호';
+  const cost = (life, n) => (life.s.jetFree ? 0 : n);
+  const payJ = (life, n, why) => (cost(life, n) <= 0 ? true : life.pay(n, why));
   const refuel = (life, rec) => {
     const need = Math.ceil(100 - rec.fuel); if (need <= 0) { life.g.ui.toast('⛽ 이미 가득 차 있어요', 2); return; }
-    if (!life.pay(need * FUEL_PRICE, '전용기 항공유')) return;
-    rec.fuel = 100; life.g.ui.toast(`⛽ 항공유를 가득 채웠어요 (${HC.won(need * FUEL_PRICE)})`, 3);
+    if (!payJ(life, need * FUEL_PRICE, '전용기 항공유')) return;
+    rec.fuel = 100; life.g.ui.toast(`⛽ 항공유를 가득 채웠어요 (${HC.won(cost(life, need * FUEL_PRICE))})`, 3);
   };
   HC.jetHangarMenu = function (p) {
     const life = this, g = this.g, ui = g.ui, s = this.s, jets = J.jets(s);
     ui.open({
-      id: 'jethangar', title: '✈️ 하루 전용기 격납고', wide: true, sub: `현금 ${HC.won(s.money)} · 내 전용기 ${jets.length}/3대 · 활주로는 격납고 서쪽 유도로 → 활주로`,
-      render(b) {
+      id: 'jethangar', title: '✈️ 하루 전용기 격납고', wide: true, sub: `현금 ${HC.won(s.money)} · 내 전용기 ${jets.length}/3대 · ${s.jetFree ? '🎁 모든 전용기 무료' : '활주로는 격납고 서쪽 유도로 → 활주로'}`,
+      render(b, panel) {
         b.innerHTML = '';
         if (jets.length) {
           b.appendChild(el('h3', null, '🛩️ 내 전용기'));
@@ -505,7 +587,7 @@
             r.appendChild(bf);
             if (rec.at && rec.at.world === 'korea' && !inH && !(g.vehicle && g.vehicle.jet === rec)) {
               const bt = el('button', 'btn small', `🚚 격납고로 견인 ${HC.won(500000)}`);
-              bt.onclick = () => { const sl = J.freeSlot(g, rec); if (!sl) { ui.toast('격납고 자리가 없어요'); return; } if (!life.pay(500000, '전용기 견인')) return; rec.at = sl; J.sync(g, true); ui.toast('🚚 격납고로 옮겨 놨어요', 3); HC.jetHangarMenu.call(life, p); };
+              bt.onclick = () => { const sl = J.freeSlot(g, rec); if (!sl) { ui.toast('격납고 자리가 없어요'); return; } if (!payJ(life, 500000, '전용기 견인')) return; rec.at = sl; J.sync(g, true); ui.toast('🚚 격납고로 옮겨 놨어요', 3); HC.jetHangarMenu.call(life, p); };
               r.appendChild(bt);
             }
             b.appendChild(r);
@@ -515,13 +597,13 @@
         const grid = el('div', 'grid');
         for (const id in MODELS) {
           const M = MODELS[id];
-          const card = el('div', 'card', `<div class="em">${M.emoji}</div><div class="nm">${M.name}</div><div class="ds">${M.desc}<br>최고 ${Math.round(M.vmax * 3.6)}km/h · 이륙 ${Math.round(M.vr * 3.6)}km/h<br>해외 비행 연료비 ${HC.won(M.tripFee)}</div><div class="pr">${HC.won(M.price)}</div>`);
-          const bb = el('button', 'btn small primary', '구매'); bb.disabled = s.money < M.price || jets.length >= 3;
+          const card = el('div', 'card', `<div class="em">${M.emoji}</div><div class="nm">${M.name}</div><div class="ds">${M.desc}<br>최고 ${Math.round(M.vmax * 3.6)}km/h · 이륙 ${Math.round(M.vr * 3.6)}km/h<br>해외 비행 연료비 ${HC.won(cost(life, M.tripFee))}</div><div class="pr">${s.jetFree ? '🎁 무료' : HC.won(M.price)}</div>`);
+          const bb = el('button', 'btn small primary', '구매'); bb.disabled = (!s.jetFree && s.money < M.price) || jets.length >= 3; // 무료 코드면 빚이 있어도 받을 수 있음
           bb.onclick = () => {
             if (jets.length >= 3) { ui.toast('격납고에 3대까지만 둘 수 있어요'); return; }
-            ui.confirm('전용기 구매', `${M.emoji} <b>${M.name}</b>을(를) ${HC.won(M.price)}에 살까요?<br>격납고에 세워 두고, 옆에서 E 로 조종하거나 해외로 바로 날아갈 수 있어요.`, () => {
+            ui.confirm('전용기 구매', `${M.emoji} <b>${M.name}</b>을(를) ${s.jetFree ? '무료로 받을까요?' : HC.won(M.price) + '에 살까요?'}<br>격납고에 세워 두고, 옆에서 E 로 조종하거나 해외로 바로 날아갈 수 있어요.`, () => {
               const at = J.freeSlot(g); if (!at) { ui.toast('격납고 자리가 없어요'); return; }
-              if (!life.pay(M.price, M.name + ' 구매')) return;
+              if (!payJ(life, M.price, M.name + ' 구매')) return;
               const rec = { uid: 'jet' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), model: id, fuel: 100, hp: 100, at, bought: g.clock.day };
               jets.push(rec);
               J.sync(g, true);
@@ -533,6 +615,23 @@
           card.appendChild(bb); grid.appendChild(card);
         }
         b.appendChild(grid);
+        // 오른쪽 아래 보이지 않는 코드 입력칸: 클릭하면 글자만 쓸 수 있음 (화면엔 아무것도 안 보임)
+        const sec = el('div'); sec.style.cssText = 'display:flex;justify-content:flex-end;margin-top:-6px';
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.setAttribute('aria-label', '');
+        inp.style.cssText = 'width:180px;height:34px;opacity:0;border:0;outline:0;background:transparent;color:transparent;caret-color:transparent;cursor:default';
+        const check = () => {
+          if (!inp.value.replace(/\s/g, '').includes(SECRET)) { if (inp.value.length > 30) inp.value = ''; return; }
+          inp.value = ''; inp.blur();
+          if (s.jetFree) { ui.toast('🎁 이미 전용기가 모두 무료예요', 3); return; }
+          s.jetFree = true; if (HC.sound) HC.sound.play('lottoWin');
+          ui.toast('🎁 비밀 코드! 이제 모든 전용기 구매·급유·비행이 무료예요', 5);
+          panel.setSub && panel.setSub(`현금 ${HC.won(s.money)} · 내 전용기 ${jets.length}/3대 · 🎁 모든 전용기 무료`);
+          setTimeout(() => panel.refresh(), 0);
+        };
+        inp.addEventListener('input', check); inp.addEventListener('compositionend', () => setTimeout(check, 0));
+        inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { check(); inp.value = ''; } if (e.key === 'Escape') inp.blur(); });
+        sec.appendChild(inp); b.appendChild(sec);
       }
     });
   };
@@ -544,16 +643,16 @@
         b.innerHTML = '';
         const mk = (t, fn, dis) => { const x = el('button', 'btn big', t); x.disabled = !!dis; x.onclick = fn; b.appendChild(x); };
         mk('🛫 직접 조종하기', () => { ui.closeAll(); J.board(g, rec); }, rec.fuel <= 0);
-        mk(`⛽ 급유 — ${HC.won(Math.ceil(100 - rec.fuel) * FUEL_PRICE)}`, () => { refuel(life, rec); HC.myJetMenu.call(life, rec); }, rec.fuel >= 99.5);
+        mk(`⛽ 급유 — ${HC.won(cost(life, Math.ceil(100 - rec.fuel) * FUEL_PRICE))}`, () => { refuel(life, rec); HC.myJetMenu.call(life, rec); }, rec.fuel >= 99.5);
         if (g.worldId !== 'korea') return;
-        b.appendChild(el('h3', null, `🌍 해외로 바로 비행 (항공권 없이 · 연료비 ${HC.won(M.tripFee)})`));
+        b.appendChild(el('h3', null, `🌍 해외로 바로 비행 (항공권 없이 · 연료비 ${HC.won(cost(life, M.tripFee))})`));
         const C = D().countries || {}, grid = el('div', 'grid');
         for (const id in C) {
           const c = C[id], hours = Math.max(2, Math.round((c.hours || 10) * 0.8));
           const card = el('div', 'card', `<div class="em">${c.flag || '🌍'}</div><div class="nm">${c.name}${c.city ? ' · ' + c.city : ''}</div><div class="ds">전용기로 ${hours}시간</div>`);
           const go = el('button', 'btn small primary', '출발');
           go.onclick = () => {
-            if (!life.pay(M.tripFee, `${M.name} ${c.name} 비행 연료비`)) return;
+            if (!payJ(life, M.tripFee, `${M.name} ${c.name} 비행 연료비`)) return;
             ui.closeAll();
             rec.at = { world: id, x: null };
             s.travel = { country: id, kind: 'trip', since: g.clock.day, jet: rec.uid };
@@ -579,9 +678,9 @@
         render(b) {
           for (const rec of here) {
             const M = MODELS[rec.model] || MODELS.hj7, C = (D().countries || {})[g.worldId] || {}, hours = Math.max(2, Math.round((C.hours || 12) * 0.8));
-            const x = el('button', 'btn big', `${M.emoji} ${M.name}로 귀국 — 연료비 ${HC.won(M.tripFee)} · ${hours}시간`);
+            const x = el('button', 'btn big', `${M.emoji} ${M.name}로 귀국 — 연료비 ${HC.won(cost(life, M.tripFee))} · ${hours}시간`);
             x.onclick = () => {
-              if (!life.pay(M.tripFee, `${M.name} 귀국 연료비`)) return;
+              if (!payJ(life, M.tripFee, `${M.name} 귀국 연료비`)) return;
               ui.closeAll();
               rec.at = { world: 'korea', x: null };
               life.s.travel = null;

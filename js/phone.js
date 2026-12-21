@@ -211,7 +211,7 @@
   P._storeTo = function (box, id) { const b = box.find((x) => x.id === id); if (b) b.n++; else box.push({ id, n: 1 }); };
 
   // ---------------- 지도 ----------------
-  const ICON = { door: '■', atm: '🏧', bus: '🚌', subway: '🚇', gas: '⛽', fish: '🎣', boat: '⛵', icefish: '🧊', ride: '🎢', view: '🌅', carlot: '🅿️', cablecar: '🚡', trail: '🥾', vending: '🥤', bench: '' };
+  const ICON = { door: '■', atm: '🏧', bus: '🚌', subway: '🚇', gas: '⛽', fish: '🎣', boat: '⛵', icefish: '🧊', ride: '🎢', view: '🌅', carlot: '🅿️', cablecar: '🚡', jethangar: '✈️', trail: '🥾', vending: '🥤', bench: '' };
   const TYPE_COL = { mart: '#16a34a', conv: '#22c55e', cafe: '#a16207', restaurant: '#ea580c', bar: '#9f1239', mall: '#db2777', cinema: '#7c3aed', office: '#334155', bank: '#1d4ed8', hospital: '#0284c7', police: '#1e3a8a', fire: '#dc2626', school: '#65a30d', airport: '#0ea5e9', apt: '#94a3b8', house: '#a8a29e', oneroom: '#f59e0b', observatory: '#6366f1', casino: '#b91c1c', amuse: '#ec4899', waterpark: '#06b6d4' };
   P.mapPanel = function (taxi) {
     const ui = this.g.ui, self = this, W = this.g.world;
@@ -220,7 +220,7 @@
       id: 'map', title: taxi ? '🚕 택시 — 목적지를 고르세요' : `🗺️ 지도 — ${W.name || (this.g.worldId === 'korea' ? '하루 시티' : ((D().countries || {})[this.g.worldId] || {}).city || '')}`, wide: true, tall: true,
       tabs: [{ id: 'map', label: '지도' }, { id: 'list', label: '장소 목록' }],
       render(b, panel) {
-        const pts = W.points.filter((p) => p.kind === 'door' || ['subway', 'fish', 'boat', 'ride', 'view', 'cablecar', 'trail', 'gas'].includes(p.kind));
+        const pts = W.points.filter((p) => p.kind === 'door' || ['subway', 'fish', 'boat', 'ride', 'view', 'cablecar', 'trail', 'gas', 'jethangar'].includes(p.kind));
         // 내 위치: 차 → 차 위치, 건물 안 → 그 건물 문 (실내 좌표는 도시 좌표가 아님)
         const me = self.g.vehicle ? self.g.vehicle.mesh.position : self.g.interior && self.g.interiorFrom ? self.g.interiorFrom : self.g.pos;
         if (panel.tab === 'list') {
@@ -271,14 +271,15 @@
           const placed = [];
           for (const h of hits) {
             const p = h.p, t = p.data && p.data.type;
-            if (!(V.z >= 5 || BIG.includes(t) || p.kind === 'subway' || (V.z >= 3 && p.kind === 'door' && !['house', 'apt'].includes(t)))) continue;
+            if (!(V.z >= 5 || BIG.includes(t) || p.kind === 'subway' || p.kind === 'jethangar' || (V.z >= 3 && p.kind === 'door' && !['house', 'apt'].includes(t)))) continue;
             const fs = V.z >= 5 ? 12 : 11; x.font = `bold ${fs}px "Malgun Gothic", sans-serif`;
-            const tw = x.measureText(p.name || '').width;
+            const nm = p.kind === 'jethangar' ? '✈️ 전용기 격납고' : (p.name || '');
+            const tw = x.measureText(nm).width;
             const box = [h.px - tw / 2, h.pz - 20, tw, fs + 2];
             if (placed.some((q) => box[0] < q[0] + q[2] && box[0] + box[2] > q[0] && box[1] < q[1] + q[3] && box[1] + box[3] > q[1])) continue;
             placed.push(box);
-            x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 3; x.strokeText(p.name || '', h.px, h.pz - 9);
-            x.fillStyle = '#111827'; x.fillText(p.name || '', h.px, h.pz - 9);
+            x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 3; x.strokeText(nm, h.px, h.pz - 9);
+            x.fillStyle = '#111827'; x.fillText(nm, h.px, h.pz - 9);
           }
           // 목적지 · 나
           if (self.g.waypoint) { const wp = self.g.waypoint; x.font = '20px sans-serif'; x.fillText('📍', X(wp.x), Z(wp.z) - 4); }
