@@ -18,7 +18,7 @@
     hj7: { id: 'hj7', name: '하루에어 HJ-7', emoji: '🛩️', desc: '4인승 경량 비즈니스 제트 · 짧은 활주로에서도 이륙', price: 500000000, vmax: 150, acc: 7, vr: 40, roll: 1.7, scale: 1, body: 0xffffff, stripe: 0x0b3d91, tail: 0x0b3d91, tripFee: 3000000, repair: 180000000, fuelRate: 1 },
     sw9: { id: 'sw9', name: '스카이웨일 SW-9', emoji: '✈️', desc: '10인승 중형 장거리 제트 · 넓은 객실과 안정적인 비행', price: 1200000000, vmax: 190, acc: 8, vr: 46, roll: 1.4, scale: 1.25, body: 0xf8fafc, stripe: 0xb91c1c, tail: 0x7f1d1d, tripFee: 6000000, repair: 420000000, fuelRate: 0.8 },
     x1: { id: 'x1', name: '오로라 X-1', emoji: '🚀', desc: '초고속 콘셉트 제트 · 최고 936km/h, 날렵한 선회', price: 3000000000, vmax: 260, acc: 11, vr: 50, roll: 2.2, scale: 1.05, body: 0x1f2937, stripe: 0xf59e0b, tail: 0xf59e0b, tripFee: 12000000, repair: 1100000000, fuelRate: 1.3 },
-    f9: { id: 'f9', name: '스톰윙 F-9 전투기', emoji: '🛦', desc: '1인승 초음속 전투기 · 최고 1,224km/h · 좌클릭(또는 Ctrl) 기관포', price: 4000000000, vmax: 340, acc: 17, vr: 62, roll: 3.4, scale: 1, body: 0x6b7280, stripe: 0x374151, tail: 0x4b5563, tripFee: 20000000, repair: 1500000000, fuelRate: 1.7, fighter: true },
+    f9: { id: 'f9', name: '스톰윙 F-9 전투기', emoji: '🛦', desc: '1인승 초음속 전투기 · 최고 1,224km/h · 좌클릭/Ctrl 기관포 · 우클릭/Q 미사일', price: 4000000000, vmax: 340, acc: 17, vr: 62, roll: 3.4, scale: 1, body: 0x6b7280, stripe: 0x374151, tail: 0x4b5563, tripFee: 20000000, repair: 1500000000, fuelRate: 1.7, fighter: true },
   };
   const FUEL_PRICE = 180000; // 연료 1% 당
 
@@ -142,6 +142,23 @@
       }
       return null;
     },
+    // 해외: 공항 건물 앞 넓은 빈 땅에 세워 둠
+    abroadSpot(g, rec) {
+      const W = g.world, a = W.points.find((p) => p.kind === 'door' && p.data && p.data.type === 'airport'); if (!a) return null;
+      const M = MODELS[rec.model] || MODELS.hj7, g0 = W.groundAt ? W.groundAt(a.x, a.z) : 0, s = g.life.s;
+      const fx = Math.sin(a.rotY || 0), fz = Math.cos(a.rotY || 0);
+      for (let r = 28; r < 220; r += 6) for (let k = 0; k < 16; k++) {
+        const ang = k / 16 * Math.PI * 2, x = a.x + fx * r * 0.6 + Math.cos(ang) * r * 0.5, z = a.z + fz * r * 0.6 + Math.sin(ang) * r * 0.5;
+        if (Math.abs((W.groundAt ? W.groundAt(x, z) : 0) - g0) > 1.5) continue;
+        if (this.jets(s).some((j) => j !== rec && j.at && j.at.world === g.worldId && j.at.x != null && Math.hypot(j.at.x - x, j.at.z - z) < 24)) continue;
+        for (const rot of [Math.atan2(fx, fz), Math.atan2(fx, fz) + Math.PI / 2, Math.atan2(fx, fz) - Math.PI / 2]) {
+          let ok = !this.blocked(g, x, z, rot, M);
+          for (let d = -10; ok && d <= 10; d += 5) if (this.blocked(g, x + Math.sin(rot) * d, z + Math.cos(rot) * d, rot, M)) ok = false;
+          if (ok) return { world: g.worldId, x, z, rotY: rot };
+        }
+      }
+      return null;
+    },
     groundAt(W, x, z, yRef) {
       let gy = W.groundAt ? W.groundAt(x, z) : 0;
       const q = [];
@@ -161,6 +178,7 @@
       if (!s || !g.world) return;
       for (const rec of list) {
         if (rec.at && rec.at.world === 'korea' && rec.at.x == null && g.worldId === 'korea') { const sl = this.freeSlot(g, rec); if (sl) rec.at = sl; }
+        if (rec.at && rec.at.world === g.worldId && g.worldId !== 'korea' && rec.at.x == null) { const sl = this.abroadSpot(g, rec); if (sl) rec.at = sl; }
         if (!rec.at || rec.at.world !== g.worldId || rec.at.x == null) continue;
         const m = this.mesh(rec);
         if (m === flying) continue;
@@ -187,7 +205,7 @@
       g.player.root.visible = false;
       g.yaw = m.rotation.y + Math.PI;
       if (HC.sound) HC.sound.play('carDoor');
-      g.ui.toast(`${M.emoji} ${M.name} 조종석 — Shift 추력↑ · Space 추력↓/브레이크 · W 가속·기수 올리기 · S 브레이크·기수 내리기 · A/D 방향 · 속도가 오르면 W 로 이륙!${M.fighter ? " · 좌클릭/Ctrl 기관포" : ""}`, 7);
+      g.ui.toast(`${M.emoji} ${M.name} 조종석 — Shift 추력↑ · Space 추력↓/브레이크 · W 가속·기수 올리기 · S 브레이크·기수 내리기 · A/D 방향 · 속도가 오르면 W 로 이륙!${M.fighter ? " · 좌클릭/Ctrl 기관포 · 우클릭/Q 미사일" : ""}`, 7);
     },
     exit(g) {
       const v = g.vehicle, m = v.mesh, rec = v.jet;
@@ -405,8 +423,72 @@
       g.scene.add(ln); this.tracers.push({ ln, t: 0 });
       if (HC.sound) HC.sound.play('cannon');
     },
+    // 전투기 미사일: 우클릭(또는 Q) — 1초에 한 발, 맞으면 폭발 (반경 14m)
+    missiles: [],
+    puffs: [],
+    missile(g, dt) {
+      const v = g.vehicle, I = g.input;
+      if (!v || v.kind !== 'jet' || !v.M.fighter || v.crashed || g.ui.isOpen()) return;
+      v.misCd = Math.max(0, (v.misCd || 0) - dt);
+      if (!(I.mouseR || I.down('KeyQ')) || v.misCd > 0) return;
+      v.misCd = 1.0;
+      const m = v.mesh, yaw = v.yawJ, pit = v.pitch, cp = Math.cos(pit);
+      const dir = new V3(Math.sin(yaw) * cp, Math.sin(pit), Math.cos(yaw) * cp).normalize();
+      const side = (v.misSide = -(v.misSide || 1));
+      const o = new V3(m.position.x + Math.cos(yaw) * 3.6 * side + dir.x * 2, m.position.y + 1.2 + dir.y * 2, m.position.z - Math.sin(yaw) * 3.6 * side + dir.z * 2);
+      const mm = new T.Group();
+      const b = new T.Mesh(new T.CylinderGeometry(0.16, 0.16, 2.6, 8), HC.mat(0xf1f5f9)); b.rotation.x = Math.PI / 2; mm.add(b);
+      const n = new T.Mesh(new T.ConeGeometry(0.16, 0.5, 8), HC.mat(0x374151)); n.rotation.x = Math.PI / 2; n.position.z = 1.55; mm.add(n);
+      const f = new T.Mesh(new T.ConeGeometry(0.2, 1.2, 8), new T.MeshBasicMaterial({ color: 0xffb347 })); f.rotation.x = -Math.PI / 2; f.position.z = -1.9; mm.add(f);
+      mm.position.copy(o); mm.lookAt(o.clone().add(dir)); g.scene.add(mm);
+      this.missiles.push({ m: mm, dir, sp: Math.max(60, v.speed) + 160, t: 0, puffT: 0 });
+      if (HC.sound) HC.sound.play('missile');
+    },
+    _boom(g, p) {
+      this.explode(g, p);
+      if (HC.sound) HC.sound.play('crash');
+      const dz = g.danger, R = 14;
+      if (!dz) return;
+      let hit = 0;
+      if (g.crowd) for (const q of g.crowd.people) if (q.P.root.visible && !(q.down > 0) && Math.hypot(q.x - p.x, q.z - p.z) < R) { dz.hitPerson(q, 80, 'gun'); hit++; }
+      for (const pc of dz.police) if (Math.hypot(pc.x - p.x, pc.z - p.z) < R) { pc.hp = 0; if (!pc.dead) { pc.dead = true; hit++; } }
+      if (g.traffic) for (const c of g.traffic.cars) if (Math.hypot(c.x - p.x, c.z - p.z) < R) { c.hold = 10; c.v = 0; hit++; }
+      if (hit || Math.hypot(g.pos.x - p.x, g.pos.z - p.z) < 400) dz.raiseWanted(Math.max(3, dz.wanted || 0), '🚨 미사일 폭발! 경찰이 총출동합니다');
+    },
+    updateMissiles(g, dt) {
+      for (let i = this.puffs.length - 1; i >= 0; i--) {
+        const q = this.puffs[i]; q.t += dt; q.m.scale.setScalar(0.5 + q.t * 3); q.m.material.opacity = Math.max(0, 0.5 - q.t * 0.5);
+        if (q.t > 1) { g.scene.remove(q.m); q.m.material.dispose(); this.puffs.splice(i, 1); }
+      }
+      const W = g.world; if (!W) return;
+      for (let i = this.missiles.length - 1; i >= 0; i--) {
+        const ms = this.missiles[i], m = ms.m; ms.t += dt;
+        const step = ms.sp * dt, n = Math.max(1, Math.ceil(step / 2));
+        let boom = null;
+        for (let k = 0; k < n && !boom; k++) {
+          m.position.addScaledVector(ms.dir, step / n);
+          const x = m.position.x, y = m.position.y, z = m.position.z, q = [];
+          if (y <= (W.groundAt ? W.groundAt(x, z) : 0) + 0.2) boom = m.position.clone();
+          else for (const c of W.colliders.query(x - 0.2, x + 0.2, z - 0.2, z + 0.2, q)) if (c.tag !== 'trigger' && c.tag !== 'water' && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && y > c.y0 && y < c.y1) { boom = m.position.clone(); break; }
+          if (!boom && g.danger) for (const pc of g.danger.police) if (Math.hypot(pc.x - x, pc.z - z) < 3 && y < (W.groundAt ? W.groundAt(x, z) : 0) + 3) { boom = m.position.clone(); break; }
+          if (!boom && g.traffic) for (const c of g.traffic.cars) if (Math.hypot(c.x - x, c.z - z) < 2.5 && y < (W.groundAt ? W.groundAt(x, z) : 0) + 3) { boom = m.position.clone(); break; }
+        }
+        ms.puffT -= dt;
+        if (ms.puffT <= 0) {
+          ms.puffT = 0.04;
+          if (!this._puffGeo) this._puffGeo = new T.SphereGeometry(0.6, 8, 6);
+          const pm = new T.Mesh(this._puffGeo, new T.MeshBasicMaterial({ color: 0xd4d4d4, transparent: true, opacity: 0.5, depthWrite: false }));
+          pm.position.copy(m.position).addScaledVector(ms.dir, -2); g.scene.add(pm); this.puffs.push({ m: pm, t: 0 });
+        }
+        if (boom || ms.t > 5) {
+          if (boom) this._boom(g, boom);
+          g.scene.remove(m); this.missiles.splice(i, 1);
+        }
+      }
+    },
     tracers: [],
     updateFx(g, dt) {
+      this.updateMissiles(g, dt);
       for (let i = this.tracers.length - 1; i >= 0; i--) {
         const r = this.tracers[i]; r.t += dt; r.ln.material.opacity = Math.max(0, 0.95 - r.t * 5);
         if (r.t > 0.18) { g.scene.remove(r.ln); r.ln.material.dispose(); this.tracers.splice(i, 1); }
@@ -489,7 +571,7 @@
       else if (!v.air && v.speed >= M.vr) hint = '<b style="color:#fde047">이륙 가능! W 로 기수 올리기</b>';
       else if (!v.air && v.speed < 1) hint = 'Shift(또는 W) 추력 올리기 · A/D 방향 · F 내리기';
       else if (v.air && alt < 60 && v.vs < 0) hint = `착륙: 하강 ${Math.round(-v.vs)}m/s ${-v.vs > 8 ? '<b style="color:#f87171">너무 빨라요! W</b>' : '좋아요'} · 날개 수평`;
-      else if (v.air) hint = 'W 기수 올리기 · S 기수 내리기 · A/D 선회 · Shift/Space 추력' + (M.fighter ? ' · 좌클릭/Ctrl 기관포' : '');
+      else if (v.air) hint = 'W 기수 올리기 · S 기수 내리기 · A/D 선회 · Shift/Space 추력' + (M.fighter ? ' · 좌클릭/Ctrl 기관포 · 우클릭/Q 미사일' : '');
       vh.innerHTML = `${M.emoji} <b>${M.name}</b> · ${Math.round(Math.abs(v.speed) * 3.6)} km/h · 고도 ${alt} m · 추력 ${Math.round(v.thr * 100)}% · ⛽ ${rec.fuel.toFixed(0)}%${v.air ? ' · ✈️ 비행 중' : ' · 🛞 지상'}<div style="font-size:12px;opacity:.85;margin-top:2px">${hint}</div>`;
     }
   };
@@ -519,6 +601,7 @@
     J.updateFx(this, Math.min(dt, 0.1));
     if (isJet(this)) {
       J.cannon(this, Math.min(dt, 0.1));
+      J.missile(this, Math.min(dt, 0.1));
       J.hud(this);
       // 하늘에서는 더 멀리 보이게 (안개를 고도에 맞춰 밀어냄)
       const v = this.vehicle, f = this.scene && this.scene.fog;
@@ -644,7 +727,7 @@
         const mk = (t, fn, dis) => { const x = el('button', 'btn big', t); x.disabled = !!dis; x.onclick = fn; b.appendChild(x); };
         mk('🛫 직접 조종하기', () => { ui.closeAll(); J.board(g, rec); }, rec.fuel <= 0);
         mk(`⛽ 급유 — ${HC.won(cost(life, Math.ceil(100 - rec.fuel) * FUEL_PRICE))}`, () => { refuel(life, rec); HC.myJetMenu.call(life, rec); }, rec.fuel >= 99.5);
-        if (g.worldId !== 'korea') return;
+        if (g.worldId !== 'korea') { mk(`🏠 이 전용기로 한국 귀국 — 연료비 ${HC.won(cost(life, M.tripFee))}`, () => J.flyHome(life, rec)); return; }
         b.appendChild(el('h3', null, `🌍 해외로 바로 비행 (항공권 없이 · 연료비 ${HC.won(cost(life, M.tripFee))})`));
         const C = D().countries || {}, grid = el('div', 'grid');
         for (const id in C) {
@@ -658,13 +741,24 @@
             s.travel = { country: id, kind: 'trip', since: g.clock.day, jet: rec.uid };
             J.sync(g, true);
             life.fly(id, hours);
-            setTimeout(() => ui.toast(`${M.emoji} 전용기로 편하게 도착했어요! 돌아올 땐 이곳 공항에서 "전용기로 귀국"`, 6), 400);
+            setTimeout(() => ui.toast(`${M.emoji} 전용기로 도착! 전용기는 공항 앞에 세워 뒀어요 — 옆에서 E 로 조종하거나 "한국 귀국"`, 7), 400);
           };
           card.appendChild(go); grid.appendChild(card);
         }
         b.appendChild(grid);
       }
     });
+  };
+  // 해외에서 내 전용기로 한국에 돌아가기 (공항 창구 · 세워 둔 전용기 옆 E 둘 다)
+  J.flyHome = function (life, rec) {
+    const g = life.g, ui = g.ui, M = MODELS[rec.model] || MODELS.hj7, C = (D().countries || {})[g.worldId] || {}, hours = Math.max(2, Math.round((C.hours || 12) * 0.8));
+    if (g.vehicle) { ui.toast('먼저 내리세요 (F)', 3); return; }
+    if (!payJ(life, M.tripFee, `${M.name} 귀국 연료비`)) return;
+    ui.closeAll();
+    rec.at = { world: 'korea', x: null };
+    life.s.travel = null;
+    life.fly('korea', hours);
+    setTimeout(() => ui.toast(`${M.emoji} 전용기는 하루국제공항 격납고에 세워 뒀어요`, 5), 400);
   };
   // 해외 공항: 내 전용기가 여기 있으면 "전용기로 귀국"
   const _ap = S.airport;
@@ -679,14 +773,7 @@
           for (const rec of here) {
             const M = MODELS[rec.model] || MODELS.hj7, C = (D().countries || {})[g.worldId] || {}, hours = Math.max(2, Math.round((C.hours || 12) * 0.8));
             const x = el('button', 'btn big', `${M.emoji} ${M.name}로 귀국 — 연료비 ${HC.won(cost(life, M.tripFee))} · ${hours}시간`);
-            x.onclick = () => {
-              if (!payJ(life, M.tripFee, `${M.name} 귀국 연료비`)) return;
-              ui.closeAll();
-              rec.at = { world: 'korea', x: null };
-              life.s.travel = null;
-              life.fly('korea', hours);
-              setTimeout(() => ui.toast(`${M.emoji} 전용기는 하루국제공항 격납고에 세워 뒀어요`, 5), 400);
-            };
+            x.onclick = () => J.flyHome(life, rec);
             b.appendChild(x);
           }
           const o = el('button', 'btn big', '🎫 일반 항공권 보기');
