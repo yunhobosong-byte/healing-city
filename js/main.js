@@ -191,8 +191,7 @@
       switch (code) {
         case 'KeyV': this.firstPerson = !this.firstPerson; break;
         case 'KeyE': this.interact(); break;
-        case 'KeyF': if (this.vehicle && this.vehicle.kind === 'car' && Math.abs(this.vehicle.speed) > 4) break; // 달리는 중 F = 드리프트 (누르고 있는 동안)
-          this.toggleVehicle(); break;
+        case 'KeyF': this.toggleVehicle(); break;
         case 'KeyG': if (this.vehicle && HC.sound) HC.sound.play('horn'); break; // 경적
         case 'Tab': case 'KeyI': this.ui.openBag(); break;
         case 'KeyP': this.ui.openPhone(); break;
@@ -271,7 +270,7 @@
       this.vehicle = { kind: 'car', mesh: car.mesh, speed: 0, steer: 0, car };
       this.player.root.visible = false;
       this.yaw = car.mesh.rotation.y + Math.PI;
-      this.ui.toast(`${car.name} 운전 중 — W/S 가속·브레이크, A/D 방향, 달리며 F 꾹 = 드리프트, 멈추고 F = 내리기`, 4);
+      this.ui.toast(`${car.name} 운전 중 — W/S 가속·브레이크, A/D 방향, 달리며 Space 꾹 = 드리프트, F 내리기`, 4);
     }
     enterBoat(mesh, data) {
       this.vehicle = { kind: 'boat', mesh, speed: 0, steer: 0, data };
@@ -381,13 +380,14 @@
       if (thr > 0) v.speed += acc * dt * (v.speed < 0 ? 3 : 1);
       else if (thr < 0) v.speed -= (v.speed > 0 ? (v.kind === 'boat' ? 14 : 24) : acc * 0.6) * dt; // 브레이크 (자동차는 더 세게)
       else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 2.5 : 3.5) * dt);
-      if (I.down('Space')) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 18 : 30) * dt);
+      const driftKey = v.kind === 'car' && I.down('Space') && v.speed > 6 && !this.ui.isOpen(); // 달리는 중 Space = 드리프트
+      if (I.down('Space') && !driftKey) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (v.kind === 'boat' ? 18 : 30) * dt);
       v.speed = HC.clamp(v.speed, -vmax * 0.35, vmax);
       const st = (I.down('KeyA') || I.down('ArrowLeft') ? 1 : 0) - (I.down('KeyD') || I.down('ArrowRight') ? 1 : 0);
       // 핸들 감도: 자동차는 속도가 빠를수록 덜 꺾이고, 천천히 돌아감 (배는 그대로)
       const boat = v.kind === 'boat', sp = Math.abs(v.speed) / 20;
-      // 드리프트: 달리는 중 F 를 누르고 있으면 뒷바퀴가 미끄러지며 크게 돎
-      const drift = !boat && v.kind === 'car' && I.down('KeyF') && v.speed > 6 && !this.ui.isOpen();
+      // 드리프트: 달리는 중 Space 를 누르고 있으면 뒷바퀴가 미끄러지며 크게 돎 (느릴 땐 Space = 브레이크)
+      const drift = !boat && driftKey;
       if (drift && !v.drifting) v.driftT = 0;
       v.drifting = drift; if (drift) v.driftT = (v.driftT || 0) + dt;
       const maxSt = boat ? 0.55 : drift ? 0.62 / (1 + sp * sp * 0.5) : 0.48 / (1 + sp * sp);
