@@ -1176,6 +1176,30 @@
   };
 
   // 주유소: 차 견인 · 수리
+  // 차 한 대가 들어갈 빈 자리 찾기 (가까운 곳부터)
+  HC.findCarSpot = function (g, x0, z0, self) {
+    const y = g.pos ? g.pos.y : 0, hw = 1.25, hl = 2.6;
+    const cars = [];
+    if (g.traffic) { for (const c of g.traffic.cars) cars.push([c.x, c.z]); for (const c of g.traffic.parked || []) if (c.placed) cars.push([c.mesh.position.x, c.mesh.position.z]); }
+    for (const om of g.life.carMeshes.values()) if (om !== self && om.parent) cars.push([om.position.x, om.position.z]);
+    if (g.danger) for (const p of g.danger.police) cars.push([p.x, p.z]);
+    const ok = (x, z, rot) => {
+      const Rx = Math.cos(rot), Rz = -Math.sin(rot), Fx = Math.sin(rot), Fz = Math.cos(rot);
+      for (const a of [-hw, 0, hw]) for (const b of [-hl, -hl / 2, 0, hl / 2, hl]) if (!g._freeAt(x + Rx * a + Fx * b, z + Rz * a + Fz * b, y)) return false;
+      for (const [cx, cz] of cars) if (Math.hypot(cx - x, cz - z) < 5.5) return false;
+      if (Math.hypot(g.pos.x - x, g.pos.z - z) < 2.5) return false;
+      return true;
+    };
+    const rot0 = self ? self.rotation.y : 0;
+    for (let r = 4; r <= 46; r += 2) {
+      const n = Math.max(8, Math.round(r * 1.6));
+      for (let i = 0; i < n; i++) {
+        const a = i / n * Math.PI * 2, x = x0 + Math.cos(a) * r, z = z0 + Math.sin(a) * r;
+        for (const rot of [rot0, rot0 + Math.PI / 2, 0, Math.PI / 2]) if (ok(x, z, rot)) return { x, z, rot };
+      }
+    }
+    return { x: x0 + 4, z: z0 + 4, rot: rot0 };
+  };
   HC.repairMenu = function (life) {
     const g = life.g, ui = g.ui, s = life.s;
     const list = s.cars.filter((c) => (c.damage || 0) >= 1);
@@ -1193,10 +1217,10 @@
             if (!life.pay(cost, '차 수리')) return;
             c.damage = 0;
             if (far && m) {
-              // 주유소 옆으로 견인
-              const gx = g.pos.x + 4, gz = g.pos.z + 4;
-              m.position.set(gx, m.position.y, gz);
-              if (c.at) { c.at.x = gx; c.at.z = gz; c.at.world = g.worldId; }
+              // 주유소 근처 빈 자리로 견인 (건물·기둥·다른 차와 겹치지 않는 곳)
+              const sp = HC.findCarSpot(g, g.pos.x, g.pos.z, m);
+              m.position.set(sp.x, g.space && g.space.groundAt ? Math.max(0, g.space.groundAt(sp.x, sp.z)) : m.position.y, sp.z); m.rotation.y = sp.rot;
+              if (c.at) { c.at.x = sp.x; c.at.z = sp.z; c.at.rotY = sp.rot; c.at.world = g.worldId; }
             }
             ui.closeAll(); g.clock.advance(60, (d) => life.onNewDay(d));
             ui.toast(`🔧 ${c.name} 수리 완료! (1시간)${far ? ' · 주유소 옆으로 견인했어요' : ''}`, 5);

@@ -178,7 +178,8 @@
       if (score >= 0.5) {
         s.job = { id, kind: 'company', company: j.company, level: 0, levelName: LEVELS[0], perf: 0, perfN: 0, levelDays: 0, daysWorked: 0, since: self.g.clock.day };
         ui.toast(`🎉 ${co.name} ${j.name} 인턴으로 합격했어요! ${self.daysText(j)} ${self.hoursText(j)} 출근하세요`, 6);
-        self.message('🏢 합격 통지', `${co.name} ${j.name} 합격을 축하합니다! 근무지: ${j.place === 'office' ? '회사 사무실' : j.place}. 월급은 매달 1일에 들어와요.`);
+        const wp = self.workplacesOf(j)[0];
+        self.message('🏢 합격 통지', `${co.name} ${j.name} 합격을 축하합니다!\n📍 근무지: ${wp ? wp.p.name : co.name + ' 본사'}\n🕘 ${self.daysText(j)} ${self.hoursText(j)} 출근\n💰 월급은 매달 1일에 들어와요.`);
       } else ui.toast('😢 아쉽게도 떨어졌어요. 실력을 더 쌓고 다시 도전해요', 5);
     });
   };
@@ -250,7 +251,7 @@
   };
   P.paySalary = function (partial) {
     const s = this.s, j = (D().jobs || {})[s.job.id]; if (!j) return;
-    const workdays = Math.max(1, Math.round(HC.DAYS_PER_MONTH * ((j.days || [1, 2, 3, 4, 5]).length) / 7));
+    const workdays = Math.max(1, Math.round(HC.daysInMonth(this.g.clock.year, this.g.clock.month === 1 ? 12 : this.g.clock.month - 1) * ((j.days || [1, 2, 3, 4, 5]).length) / 7)); // 지난달 근무일 수
     const ratio = Math.min(1, (s.job.daysWorked || 0) / workdays);
     const amt = Math.round(this.salary() * ratio / 1000) * 1000;
     if (amt > 0) { this.earn(amt, '월급'); this.message('💰 월급날', `${j.name} ${LEVELS[s.job.level || 0]} 월급 ${HC.won(amt)}이 들어왔어요! (출근 ${s.job.daysWorked}일)`); this.g.ui.toast(`💰 월급 ${HC.won(amt)} 입금!`, 5); }

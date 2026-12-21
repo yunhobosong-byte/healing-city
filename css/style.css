@@ -151,6 +151,7 @@ button.row { cursor: pointer; } button.row:hover { background: #fff7ed; }
 .cal-d { min-height: 86px; background: #f8fafc; border-radius: 10px; padding: 6px; font-size: 11.5px; line-height: 1.4; }
 .cal-d b { font-size: 16px; }
 .cal-d.today { background: #fff7ed; outline: 3px solid #ff8a3d; }
+.cal-d.blank { background: transparent; }
 .cal-d.past { opacity: .55; } .cal-d.wk b { color: #ef4444; }
 .lotto-pick { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; margin: 6px 0; }
 .ball { width: 34px; height: 34px; border-radius: 50%; border: 0; background: #f1f5f9; font-weight: 800; cursor: pointer; }

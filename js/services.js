@@ -316,12 +316,17 @@
   };
   S.calendar = function () { this.openCalendar(); };
   // 축제 날짜(1~31일, days 일간) → 게임 달(7일) 안의 [시작, 끝] 날짜
+  // 행사 기간 (실제 달력 날짜 그대로, 그 달 안으로)
   P.festRange = function (f) {
-    const N = HC.DAYS_PER_MONTH;
+    const c = this.g.clock, N = HC.daysInMonth(c.year, f.month || c.month);
     if (!f.day) return [1, N];
-    const st = HC.clamp(Math.ceil(f.day / 30 * N), 1, N);
-    const len = Math.max(1, Math.round((f.days || 1) / 30 * N));
-    return [st, Math.min(N, st + len - 1)];
+    const st = HC.clamp(f.day, 1, N);
+    return [st, Math.min(N, st + Math.max(1, f.days || 1) - 1)];
+  };
+  P.festDateNote = function (f) {
+    if (!f.day) return '';
+    const r = this.festRange(f);
+    return r[0] === f.day ? '' : ` (원래 ${f.month}월 ${f.day}일)`;
   };
   P.openCalendar = function () {
     const c = this.g.clock, ui = this.g.ui, self = this;
@@ -336,7 +341,8 @@
         const days = ['월', '화', '수', '목', '금', '토', '일'];
         for (const d of days) grid.appendChild(el('div', 'cal-h', d));
         const first = c.day - (c.dayOfMonth - 1);
-        for (let i = 0; i < HC.DAYS_PER_MONTH; i++) {
+        for (let i = 0; i < ((first % 7) + 7) % 7; i++) grid.appendChild(el('div', 'cal-d blank', '')); // 1일 앞 빈칸 (요일 맞춤)
+        for (let i = 0; i < c.daysInMonth; i++) {
           const dn = i + 1, abs = first + i;
           const notes = [];
           if (dn === 1) notes.push('💸 월세·고정비' + (self.s.job && self.s.job.kind === 'company' ? '<br>💰 월급' : ''));
@@ -347,8 +353,8 @@
         }
         b.appendChild(grid);
         const nx = [];
-        for (let k = 0; k <= ahead; k++) { const m = (c.month - 1 + k) % 12 + 1; for (const f of fest) if (f.month === m && (k > 0 || self.festRange(f)[1] >= c.dayOfMonth)) nx.push(`${m}월 ${f.name}`); }
-        b.insertAdjacentHTML('beforeend', `<p class="hint">한 달은 7일(1주)이에요. 계절: 3~5월 봄 · 6~8월 여름 · 9~11월 가을 · 12~2월 겨울<br>다가오는 행사${ahead > 1 ? ` (${ahead}달 앞까지)` : ''}: ${nx.slice(0, 8).join(' · ') || '없음'}</p>`);
+        for (let k = 0; k <= ahead; k++) { const m = (c.month - 1 + k) % 12 + 1; for (const f of fest) if (f.month === m && (k > 0 || self.festRange(f)[1] >= c.dayOfMonth)) nx.push(f.day ? `${m}월 ${self.festRange(f)[0]}일 ${f.name}` : `${m}월 ${f.name}`); }
+        b.insertAdjacentHTML('beforeend', `<p class="hint">실제 달력과 같아요 (하루 = 24분). 계절: 3~5월 봄 · 6~8월 여름 · 9~11월 가을 · 12~2월 겨울<br>다가오는 행사${ahead > 1 ? ` (${ahead}달 앞까지)` : ''}: ${nx.slice(0, 8).join(' · ') || '없음'}</p>`);
         if (calF && calF.fx.weather) b.insertAdjacentHTML('beforeend', `<p class="hint">🌤️ 오늘 날씨: ${{ clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈' }[self.g.sky.weather]}</p>`);
       }
     });
@@ -362,19 +368,23 @@
   P.checkFestival = function () {
     const c = this.g.clock;
     const fest = this.festivalsFor(this.g.worldId === 'korea' ? 'korea' : this.g.worldId);
-    const today = fest.find((f) => { if (f.month !== c.month) return false; const r = this.festRange(f); return c.dayOfMonth >= r[0] && c.dayOfMonth <= r[1]; });
+    const today = fest.filter((f) => { if (f.month !== c.month) return false; const r = this.festRange(f); return c.dayOfMonth >= r[0] && c.dayOfMonth <= r[1]; }).sort((a, b) => (a.day ? (a.days || 1) : 99) - (b.day ? (b.days || 1) : 99))[0]; // 하루짜리 행사 우선
     this.festival = today || null;
     const key = today ? today.name + c.year + '-' + c.month : null;
-    if (today && this._festMsg !== key && this.s.lastFest !== key) {
-      this._festMsg = key; this.s.lastFest = key;
+    this.s.festSeen = this.s.festSeen || {};
+    if (today && this._festMsg !== key && this.s.lastFest !== key && !this.s.festSeen[key]) {
+      this._festMsg = key; this.s.lastFest = key; this.s.festSeen[key] = 1;
+      for (const k in this.s.festSeen) if (!k.includes(String(c.year))) delete this.s.festSeen[k]; // 지난해 기록 정리
       const e = today.effect || {};
       const extra = [];
       if (e.discount) extra.push('🏷️ 할인: ' + Object.keys(e.discount).map((k) => `${k} ${Math.round(e.discount[k] * 100)}%`).join(', '));
       if (e.special) { const it = itemsOf(); const names = e.special.map((x) => it[x] && it[x].name).filter(Boolean); if (names.length) extra.push('⭐ 특별 상품: ' + names.join(', ')); }
       if (e.money) { this.earn(e.money, today.name + ' 용돈'); extra.push(`💰 ${HC.won(e.money)}을 받았어요`); }
       if (e.closed) extra.push('🚫 쉬는 곳: ' + e.closed.join(', '));
-      this.message('🎉 ' + today.name, `${today.desc || ''}${extra.length ? '\n' + extra.join('\n') : ''}`);
-      this.g.ui.toast(`🎉 오늘은 ${today.name}! ${today.desc || ''}`, 6);
+      const r = this.festRange(today), note = this.festDateNote(today);
+      const when = today.day ? `📅 ${c.month}월 ${r[0]}일${r[1] > r[0] ? ` ~ ${r[1]}일` : ''}${note}` : `📅 ${c.month}월 내내`;
+      this.message('🎉 ' + today.name, `${when}\n${today.desc || ''}${extra.length ? '\n' + extra.join('\n') : ''}`);
+      this.g.ui.toast(`🎉 ${r[0] === c.dayOfMonth || !today.day ? '오늘은' : '지금은'} ${today.name}${r[1] > r[0] ? ' 기간' : ''}! ${today.desc || ''}`, 6);
       this.s.mood = Math.min(100, this.s.mood + (e.mood || 4));
       if (e.health) this.s.health = Math.min(100, this.s.health + e.health);
       if (this.g.world && this.g.world.setFestival) this.g.world.setFestival(today);
@@ -625,7 +635,7 @@
           const wd = el('button', 'btn', '💳 출금'); wd.onclick = () => ui.askNumber('출금', `얼마를 뺄까요?${fee ? ` (수수료 ${HC.won(fee)})` : ''}`, Math.min(s.bank.savings, 100000), Math.max(0, s.bank.savings - fee), (n) => { n = Math.min(n, s.bank.savings - fee); if (n <= 0) return; s.bank.savings -= n + fee; s.money += n; self._log(n, '예금 출금'); if (fee) self._log(-fee, 'ATM 수수료'); panel.refresh(); }, '원');
           row.append(dep, wd); b.appendChild(row);
         } else if (panel.tab === 'dep') {
-          b.insertAdjacentHTML('beforeend', '<p class="msg">정기예금: 돈을 묶어 두면 만기에 이자를 더 줘요. 적금: 매달 1일 통장(없으면 현금)에서 자동 납입. (게임 속 한 달 = 7일)</p>');
+          b.insertAdjacentHTML('beforeend', '<p class="msg">정기예금: 돈을 묶어 두면 만기에 이자를 더 줘요. 적금: 매달 1일 통장(없으면 현금)에서 자동 납입.</p>');
           for (const pl of B.deposits || []) {
             const r = el('div', 'row', `<span>${pl.name || pl.months + '개월 정기예금'}</span><span class="dim">연 ${(pl.rate * 100).toFixed(1)}% · 최소 ${HC.wonShort(pl.min || 0)}</span>`);
             const go = el('button', 'btn small primary', '가입'); go.onclick = () => ui.askNumber(pl.name, `${pl.months}개월 · 연 ${(pl.rate * 100).toFixed(1)}%. 얼마를 맡길까요? (현금에서, 최소 ${HC.won(pl.min || 0)})`, Math.max(pl.min || 0, 1000000), s.money, (n) => { n = Math.min(n, s.money); if (n < (pl.min || 10000)) { ui.toast(`최소 ${HC.won(pl.min || 10000)}부터 가입할 수 있어요`); return; } s.money -= n; s.bank.deposits.push({ id: pl.id, name: pl.name, amt: n, rate: pl.rate, months: pl.months, end: self.g.clock.day + pl.months * HC.DAYS_PER_MONTH }); self._log(-n, pl.name + ' 가입'); panel.refresh(); }, '원');

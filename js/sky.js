@@ -1,11 +1,16 @@
 // =====================================================================
 // 시간 · 달력 · 하늘 · 해/달 · 계절 · 날씨
 //   하루 = 실제 24분 (실제 1초 = 게임 1분)
-//   달력: 한 달 = 7일(월~일), 1년 = 12달.  3월 1일(봄)에 시작
+//   달력: 실제 달력 (한 달 28~31일, 윤년 포함).  2027년 3월 1일(월, 봄)에 시작
 // =====================================================================
 (function (HC) {
   'use strict';
-  const DAYS_PER_MONTH = 7;
+  const DAYS_PER_MONTH = 30; // '몇 달' 같은 기간 계산용 평균값 (실제 달 길이는 HC.daysInMonth)
+  // 시작일(day 0) = 2027-03-01 → day 번째 날의 실제 날짜
+  const DATE0 = Date.UTC(2027, 2, 1);
+  const dateOf = (day) => { const t = new Date(DATE0 + Math.floor(day) * 86400000); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() }; };
+  HC.dateOf = dateOf;
+  HC.daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
   const WEEK = ['월', '화', '수', '목', '금', '토', '일'];
   const SEASON_OF_MONTH = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
   const SEASON_KO = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' };
@@ -18,10 +23,12 @@
       this.speed = 1;         // 게임 분 / 실제 초
       this.paused = false;
     }
-    get dayOfMonth() { return (this.day % DAYS_PER_MONTH) + 1; }
-    get monthIndex() { return (this.startMonth - 1 + Math.floor(this.day / DAYS_PER_MONTH)) % 12; } // 0=1월
-    get month() { return this.monthIndex + 1; }
-    get year() { return this.startYear + Math.floor((this.startMonth - 1 + Math.floor(this.day / DAYS_PER_MONTH)) / 12); }
+    get _date() { if (this._dk !== this.day) { this._dk = this.day; this._dv = dateOf(this.day); } return this._dv; }
+    get dayOfMonth() { return this._date.d; }
+    get monthIndex() { return this._date.m - 1; } // 0=1월
+    get month() { return this._date.m; }
+    get year() { return this._date.y; }
+    get daysInMonth() { return HC.daysInMonth(this._date.y, this._date.m); }
     get weekday() { return WEEK[this.day % 7]; }
     get isWeekend() { return this.day % 7 >= 5; }
     get season() { return SEASON_OF_MONTH[this.monthIndex]; }
